@@ -104,7 +104,9 @@ docker compose up -d
 | `ALLSET_BROWSER_MAX_SESSIONS`             | `2`           | 同時開啟的瀏覽器數量上限                                                     |
 | `ALLSET_BROWSER_SANDBOX`                  | `true`        | Chromium sandbox                                                             |
 | `ALLSET_BROWSER_PROXY`                    | 無            | 瀏覽器使用的代理伺服器                                                       |
-| `ALLSET_MCP_ENABLED`                      | `true`        | MCP 端點（仍需權杖才能連線）                                                 |
+| `ALLSET_MCP_ENABLED`                      | `true`        | MCP 端點（仍需 OAuth 授權或存取權杖才能連線）                                |
+| `ALLSET_MCP_OAUTH_ENABLED`                | `true`        | MCP 的內建 OAuth 2.1 授權伺服器                                              |
+| `ALLSET_MCP_REMOTE_ENABLED`               | `false`       | 允許從 `localhost` 以外的主機名稱使用 MCP 與 OAuth                           |
 | `VAPID_SUBJECT`                           | 無            | Web Push 的聯絡資訊（`mailto:` 或 `https:`）                                 |
 | `ALLSET_MEMORY_LIMIT`／`ALLSET_CPU_LIMIT` | `2g`／`2`     | 容器資源上限                                                                 |
 | `ALLSET_SHUTDOWN_GRACE_SECONDS`           | `25`          | 關機時等待進行中同步的秒數                                                   |
@@ -157,11 +159,48 @@ AI_VISION_MODEL=...
 
 ## 連接 AI 助理（MCP）
 
+MCP 端點是 `http://localhost:8787/mcp`，傳輸方式為 **Streamable HTTP**。有兩種驗證方式，可以同時使用：
+
+| 方式                         | 適合                        | 權限怎麼決定                         |
+| ---------------------------- | --------------------------- | ------------------------------------ |
+| **OAuth 2.1**（建議）        | 支援 OAuth 的 AI 用戶端     | 用戶端連線時開啟授權頁，由你當場決定 |
+| **存取權杖**（Bearer token） | 腳本、不支援 OAuth 的用戶端 | 在帳號頁建立權杖時決定               |
+
+兩種方式的權限都分三級，**預設只有讀取**：
+
+| 權限             | 可以做的事                                           |
+| ---------------- | ---------------------------------------------------- |
+| 讀取（一律包含） | 查詢餘額、交易、發票、投資與同步狀態                 |
+| 同步             | 另外可以觸發資料來源同步（會以你儲存的憑證登入銀行） |
+| 寫入             | 另外可以修改分類、規則、手動記錄與資料來源設定       |
+
+不論哪一級，AI 用戶端都讀不到你儲存的銀行帳號密碼與加密金鑰。
+
+### 方式一：OAuth（由用戶端引導）
+
+在支援 OAuth 的用戶端只需要填入 MCP 的網址，不需要先建立權杖。例如 Claude Code：
+
+```bash
+claude mcp add --transport http all-set http://localhost:8787/mcp
+```
+
+第一次使用時，用戶端會開啟瀏覽器：
+
+1. 登入 ALL SET（已啟用雙重驗證的話，也要輸入驗證碼）。
+2. 同意頁會顯示應用程式自稱的名稱與授權後要回到的位址。「讀取」固定包含；
+   應用程式若另外要求「同步」或「寫入」，會以**未勾選**的選項出現，由你決定是否勾選。
+3. 按「允許」後回到用戶端，之後就不需要再登入。
+
+存取權每小時自動更新一次；30 天沒有使用就需要重新授權。隨時可以在
+<http://localhost:8787/onprem/account> 的「已授權的應用程式」撤銷，立即生效。
+
+不需要 OAuth 時可以關閉：`ALLSET_MCP_OAUTH_ENABLED=false`（存取權杖不受影響）。
+
+### 方式二：存取權杖
+
 1. 登入後開啟 <http://localhost:8787/onprem/account>，建立存取權杖。預設只有讀取權限；
    需要讓 AI 助理觸發同步或修改資料時，再勾選對應的權限。權杖只顯示一次。
-2. 在 AI 用戶端設定 MCP 伺服器，傳輸方式為 **Streamable HTTP**，並帶上 `Authorization` 標頭。
-
-### 同一台電腦上的用戶端
+2. 在用戶端設定時帶上 `Authorization` 標頭。
 
 Claude Code：
 
@@ -213,20 +252,75 @@ curl -s http://localhost:8787/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-### 遠端的 AI 服務
+### 遠端的 AI 服務（預設關閉）
 
-雲端的 AI 助理（例如 ChatGPT、claude.ai 的自訂連接器）是從它們的伺服器連到你的 MCP 端點，所以：
+雲端的 AI 助理（例如 ChatGPT、claude.ai 的自訂連接器）是從它們的伺服器連到你的 MCP 端點。
+**預設情況下這是不可能的**：MCP 與它的授權端點只回應 `localhost`，即使你已經為網頁介面設定了反向代理。
 
-- 你的服務必須可以從網際網路以 HTTPS 連線（見下方「對外存取」）。這是使用者必須主動做的決定。
-- 這些服務多半要求 **OAuth**。上游在 Cloudflare 上是靠 Access Managed OAuth 提供的；
-  地端目前**只支援 Bearer token，不提供 OAuth 授權伺服器**。只接受 OAuth 的用戶端無法直接連線。
-  可行的作法是在前面放一個提供 OAuth 的反向代理（例如搭配 OIDC 的 gateway），由它在轉送時附上 Bearer token。
-  這個組合尚未驗證。
+要開放，必須同時做到下面三件事，每一件都是你主動做的決定：
 
-已實際測試的只有 curl 與測試程式以 Streamable HTTP + Bearer token 連線；上面列出的用戶端設定
-是依各用戶端的公開設定格式撰寫，沒有逐一實測。
+1. 讓服務可以從網際網路以 HTTPS 連線（見下方「對外存取」），並設定 `ALLSET_PUBLIC_URL`。
+2. 在 `.env` 明確開啟：
+
+   ```ini
+   ALLSET_MCP_REMOTE_ENABLED=true
+   ```
+
+3. 在 AI 服務中新增連接器，網址填 `https://你的網域/mcp`，驗證方式選 OAuth。
+   它會自動完成註冊，並把你帶到 ALL SET 的登入與同意頁。
+
+開放之前請先啟用雙重驗證（見下一節）。登入頁與授權頁此時暴露在網際網路上，
+你的密碼是唯一擋在別人與你的財務資料之間的東西——除非有第二個因素。
+
+在本機取得的授權不能拿到對外網址使用，反之亦然：每個授權都綁定在它取得時的網址上。
+
+### 驗證狀態
+
+- 已用自動化測試驗證完整的 OAuth 流程（探索、動態註冊、PKCE、唯讀預設、token 更新與撤銷），
+  並在真實瀏覽器中確認登入、同意頁與重新導向。
+- **尚未**與任何真實的 AI 用戶端（Claude、ChatGPT、Cursor 等）實際連線。各家對 MCP 授權規範的實作細節不一，
+  第一次連線若失敗，請先以 curl 與存取權杖確認伺服器本身正常，再回報用戶端顯示的錯誤。
+- 上面列出的用戶端設定是依各用戶端的公開設定格式撰寫，沒有逐一實測。
 
 前端「設定 → MCP」頁面的教學文字是針對 Cloudflare 寫的，在地端請以這一節為準。
+
+## 雙重驗證
+
+登入時除了密碼，再要求手機驗證器 App 產生的 6 位數驗證碼。預設不啟用，由你自己決定。
+驗證碼完全在這台主機與你的手機上計算，不需要網路，也不經過任何第三方服務。
+
+### 啟用
+
+1. 登入後開啟 <http://localhost:8787/onprem/account>，進入「設定雙重驗證」，輸入目前的密碼。
+2. 以驗證器 App（Google Authenticator、1Password、Aegis、Microsoft Authenticator 等）掃描 QR code；
+   無法掃描時手動輸入頁面上的金鑰。
+3. 輸入 App 顯示的驗證碼完成確認。
+4. 畫面會顯示 10 組**備援碼**，只顯示這一次。存到密碼管理器或印出來收好。
+
+### 之後的登入
+
+輸入密碼後會多一個步驟要求驗證碼。拿不到驗證器時，可以輸入一組尚未用過的備援碼（每組只能用一次）。
+連續輸入錯誤 5 次會鎖定 15 分鐘。
+
+### 停用、重新產生備援碼
+
+都在同一個頁面，需要密碼加上驗證碼（或備援碼）。
+
+### 手機與備援碼都遺失
+
+能進入主機的人可以停用雙重驗證，之後以密碼登入再重新設定：
+
+```bash
+docker compose exec allset allset admin disable-2fa <帳號>
+```
+
+### 注意
+
+- 存取權杖與已授權的 OAuth 應用程式不受雙重驗證影響（它們本身就是另一種憑證）。
+  啟用雙重驗證後，若擔心先前發出的權杖，請到帳號頁逐一檢視或撤銷。
+- 驗證器的密鑰以加密金鑰保護。如果你走過「金鑰遺失」流程換了新的加密金鑰，
+  原本的驗證器會失效，需要以上面的指令停用後重新設定。
+- 尚未以實體手機上的驗證器 App 實測掃描；QR code 的內容是標準格式，預期可用。
 
 ## 對外存取
 
@@ -265,7 +359,7 @@ allset.home.example {
 
 ### 從外面連回家
 
-建議使用 VPN（WireGuard、Tailscale 等），不要把服務直接放到網際網路上。地端登入目前沒有多因素驗證。
+建議使用 VPN（WireGuard、Tailscale 等），不要把服務直接放到網際網路上。若一定要對外，請先啟用雙重驗證。
 Cloudflare Tunnel 也可以使用，但那等於重新引入對 Cloudflare 的依賴，不是地端部署的必要元件。
 
 ## 日常操作
@@ -285,6 +379,7 @@ docker compose up -d                      # 啟動
 | `status`                                               | 整體狀態                                  |
 | `browser-check`                                        | 實際啟動一次 Chromium，確認可用           |
 | `admin passwd <帳號>`                                  | 重設管理員密碼（忘記密碼時使用）          |
+| `admin disable-2fa <帳號>`                             | 停用雙重驗證（驗證器與備援碼都遺失時）    |
 | `admin create <帳號>`                                  | 建立另一個管理員                          |
 | `token create <名稱> [--scope sync,write] [--days 90]` | 建立 API／MCP 權杖                        |
 | `token list`、`token revoke <id>`                      | 管理權杖                                  |

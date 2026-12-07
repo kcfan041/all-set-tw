@@ -69,8 +69,8 @@
 
 ### 後續工作
 
-6. MCP 的 OAuth：讓只支援 OAuth 的 AI 服務可以連線（或驗證 OAuth gateway 的組合）。
-7. 登入的多因素驗證（TOTP）或 OIDC 整合。
+6. ~~MCP 的 OAuth。~~ 已完成：內建 OAuth 2.1 授權伺服器，見 [ADR 0002](adr/0002-builtin-oauth-for-mcp.md)。後續：以真實用戶端驗證；視需要支援 Client ID Metadata Documents。
+7. ~~登入的多因素驗證（TOTP）。~~ 已完成，見 [ADR 0003](adr/0003-totp-two-factor-login.md)。後續：WebAuthn／Passkey、選用的 OIDC 整合。
 8. 前端依部署平台顯示正確的 MCP 教學與帳號管理連結（需要修改上游前端，適合以 PR 方式貢獻）。
 9. ~~逐一評估 `npm audit` 回報的相依套件弱點。~~ 已完成，見 [SECURITY.md](SECURITY.md)「相依套件」。後續：追蹤上游升級。
 10. 縮小映像檔（目前 1.05 GB，其中 Chromium 與 CJK 字型佔大部分）。

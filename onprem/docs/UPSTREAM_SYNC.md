@@ -220,9 +220,9 @@ cd onprem && npm test -- tests/host.test.ts
 
 ## 目前與上游的不相容之處
 
-| 項目                               | 說明                                                            |
-| ---------------------------------- | --------------------------------------------------------------- |
-| `Env.ONPREM_AUTH`                  | 地端新增的選用欄位。上游不認識它，但也不受影響                  |
-| MCP 驗證方式                       | 上游：Cloudflare Access（含 Managed OAuth）。地端：Bearer token |
-| 前端的 Cloudflare 專屬說明文字     | 未修改，在地端顯示時不適用                                      |
-| `releases.json`／About 頁的 commit | 地端建置不帶 `.git`，commit 顯示為「未知」                      |
+| 項目                               | 說明                                                                                          |
+| ---------------------------------- | --------------------------------------------------------------------------------------------- |
+| `Env.ONPREM_AUTH`                  | 地端新增的選用欄位。上游不認識它，但也不受影響                                                |
+| MCP 驗證方式                       | 上游：Cloudflare Access（含 Managed OAuth）。地端：內建的 OAuth 2.1 授權伺服器與 Bearer token |
+| 前端的 Cloudflare 專屬說明文字     | 未修改，在地端顯示時不適用                                                                    |
+| `releases.json`／About 頁的 commit | 地端建置不帶 `.git`，commit 顯示為「未知」                                                    |

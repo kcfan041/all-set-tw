@@ -9,7 +9,12 @@
 
 ## 目前狀態
 
-**Phase 0–10 的可自動化部分已完成。** 平台層（Runtime、資料庫、Queue、排程、瀏覽器、身分驗證、Docker）
+**Phase 0–10 的可自動化部分已完成，核心移植沒有未完成的項目。** 其後依 repository 擁有者的指示新增了 MCP OAuth 與登入雙重驗證。
+
+工作方式（擁有者於 2026-12-07 指示）：功能優先級、技術選型與可逆的架構決策自行判斷，記錄於 ADR 與本檔，不逐項詢問；
+只有涉及真實金融憑證、付費服務、外部帳號授權、公開網路部署或不可逆操作時才停下來。核心移植功能優先於附加功能。
+
+原本的摘要： 平台層（Runtime、資料庫、Queue、排程、瀏覽器、身分驗證、Docker）
 已實作並通過測試。剩下的工作都需要人工介入：以真實銀行帳戶驗證、在其他主機平台驗證、以真實模型評估 AI。
 
 - 分支：`on-premises`（已推送到 `origin`，即 `kcfan041/all-set-tw`）
@@ -30,21 +35,26 @@
 | 10     | 文件                                                                                                                | `173c3e6` 及之後 |
 | 後續   | 擋下 Chromium 的背景連線（封包擷取驗證）；`browser-check --hold`                                                    | `eeb9b71`        |
 | 後續   | 相依套件弱點判讀；地端 CI workflow（原生 Ubuntu 24.04 上通過）                                                      | `13e436a`        |
+| 後續   | MCP 的內建 OAuth 2.1 授權伺服器；遠端 MCP 預設關閉（[ADR 0002](adr/0002-builtin-oauth-for-mcp.md)）                 | `eea1659`        |
+| 後續   | 登入雙重驗證：TOTP 與備援碼（[ADR 0003](adr/0003-totp-two-factor-login.md)）                                        | `a4e3ad6`        |
 
 ## 關鍵技術決策（都已有依據，不需重新討論）
 
-| 決策                                                            | 依據                                                                                                  |
-| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Node.js 主機，而非 workerd／Miniflare                           | 上游記錄本機 workerd 無法與中信完成 TLS；Miniflare 的 Queue 不持久化；AI 與 Access 無本機實作。見 ADR |
-| 把 Cloudflare 的 binding 型別當作 Adapter 介面，不另建抽象層    | 上游所有平台存取都經過 `Env`；另建抽象需修改數百個檔案                                                |
-| 不替換 `@cloudflare/puppeteer`，改為實作 binding 那一側的協定   | SDK 只透過 `binding.fetch()` 溝通；17 個連接器檔案完全不動                                            |
-| better-sqlite3，而非 `node:sqlite`                              | 需要 `stmt.readonly`／`stmt.reader` 才能正確回報 `meta.changes`；有成熟的同步交易與 `VACUUM INTO`     |
-| `app.sqlite` 與 `platform.sqlite` 分開                          | 前者 schema 與 D1 完全一致，可互相匯入匯出                                                            |
-| `onprem/` 是獨立 npm 專案，不加入根目錄 workspaces              | 根目錄 `package.json` 與 lockfile 零修改 → 合併上游零衝突，Workers Builds 不受影響                    |
-| 主機層驗證 + 上游 middleware 再驗一次（短效 HMAC 憑證）         | MCP 在 Worker 內部呼叫 `/api` 時只轉送 `Cf-Access-Jwt-Assertion` 與 `Cookie`                          |
-| Chromium sandbox 保持啟用，以自訂 seccomp 設定放行 4 個系統呼叫 | 實測：Docker 預設 seccomp 下 sandbox 無法啟動；自訂設定 + `cap_drop: ALL` 可以                        |
-| AI 預設停用；分類另需 `AI_ALLOW_FINANCIAL_DATA`                 | 分類會送出交易資料                                                                                    |
-| 分類被停用時回報上游的「額度用完」錯誤碼（3036）                | 其他錯誤會讓上游把交易永久標成無法分類                                                                |
+| 決策                                                                                | 依據                                                                                                  |
+| ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Node.js 主機，而非 workerd／Miniflare                                               | 上游記錄本機 workerd 無法與中信完成 TLS；Miniflare 的 Queue 不持久化；AI 與 Access 無本機實作。見 ADR |
+| 把 Cloudflare 的 binding 型別當作 Adapter 介面，不另建抽象層                        | 上游所有平台存取都經過 `Env`；另建抽象需修改數百個檔案                                                |
+| 不替換 `@cloudflare/puppeteer`，改為實作 binding 那一側的協定                       | SDK 只透過 `binding.fetch()` 溝通；17 個連接器檔案完全不動                                            |
+| better-sqlite3，而非 `node:sqlite`                                                  | 需要 `stmt.readonly`／`stmt.reader` 才能正確回報 `meta.changes`；有成熟的同步交易與 `VACUUM INTO`     |
+| `app.sqlite` 與 `platform.sqlite` 分開                                              | 前者 schema 與 D1 完全一致，可互相匯入匯出                                                            |
+| `onprem/` 是獨立 npm 專案，不加入根目錄 workspaces                                  | 根目錄 `package.json` 與 lockfile 零修改 → 合併上游零衝突，Workers Builds 不受影響                    |
+| 主機層驗證 + 上游 middleware 再驗一次（短效 HMAC 憑證）                             | MCP 在 Worker 內部呼叫 `/api` 時只轉送 `Cf-Access-Jwt-Assertion` 與 `Cookie`                          |
+| Chromium sandbox 保持啟用，以自訂 seccomp 設定放行 4 個系統呼叫                     | 實測：Docker 預設 seccomp 下 sandbox 無法啟動；自訂設定 + `cap_drop: ALL` 可以                        |
+| AI 預設停用；分類另需 `AI_ALLOW_FINANCIAL_DATA`                                     | 分類會送出交易資料                                                                                    |
+| 分類被停用時回報上游的「額度用完」錯誤碼（3036）                                    | 其他錯誤會讓上游把交易永久標成無法分類                                                                |
+| MCP OAuth 內建於主機層，不外接 IdP；不透明 token、開放的動態註冊加限制、不支援 CIMD | 不得強制依賴第三方；CIMD 需要伺服器主動抓取外部 URL（SSRF）。見 ADR 0002                              |
+| 遠端 MCP 以獨立開關控制（`ALLSET_MCP_REMOTE_ENABLED`，預設關閉）                    | 網頁介面對外不應連帶讓 MCP 對外                                                                       |
+| 雙重驗證採 TOTP + 備援碼；WebAuthn 延後                                             | 現有頁面不使用 JavaScript，且 WebAuthn 在區域網路 IP 上不可用。見 ADR 0003                            |
 
 ## 途中發現並修正的問題
 
@@ -63,7 +73,7 @@
 詳見 [TEST_REPORT.md](TEST_REPORT.md)。
 
 - 上游後端測試跑在地端 D1 相容層：101 個檔案、1166 個測試，全數通過。
-- 地端測試：7 個檔案、71 個測試，全數通過（含真實 Chromium 與端到端同步管線，銀行端為 mock）。
+- 地端測試：9 個檔案、105 個測試，全數通過（含真實 Chromium、端到端同步管線（銀行端為 mock）、MCP OAuth 與雙重驗證）。
 - 上游的 format／lint／typecheck／後端測試／前端單元測試／建置在 `on-premises` 分支上的結果與 baseline 相同。
 - Docker：乾淨建置、啟動、重啟與重建後資料保留、備份還原、優雅關機、非 root 與 sandbox，皆實際驗證。
 - GitHub Actions（原生 Ubuntu 24.04）：地端測試與 Docker 映像檔檢查通過；上游自己的 CI 在同一個 commit 上也通過。
@@ -85,7 +95,7 @@
 
 ### 後續工作（未開始）
 
-見 [MIGRATION_PLAN.md](MIGRATION_PLAN.md)「待辦事項」6–14：MCP 的 OAuth、多因素驗證／OIDC、前端的平台化說明、
+見 [MIGRATION_PLAN.md](MIGRATION_PLAN.md)「待辦事項」：WebAuthn／OIDC、前端的平台化說明、
 相依套件弱點評估、映像檔瘦身、封包擷取驗證、前端 e2e、異地備份、CI。
 
 ## 已知風險

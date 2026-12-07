@@ -100,7 +100,8 @@
 | 驗證碼 AI 辨識                   | 部分相容                                                      | 協定轉接有測試；**沒有以任何真實模型驗證辨識率**                                                                      |
 | AI 交易分類                      | 部分相容                                                      | 以一般對話模型模擬 Clef 的機率輸出，校準程度不同；沒有以真實模型驗證品質                                              |
 | MCP Server（13 個工具）          | 已實作且測試通過                                              | `host.test.ts`；工具清單與上游相同                                                                                    |
-| MCP 的 OAuth 登入                | 無法支援（目前）                                              | 上游依賴 Cloudflare Access Managed OAuth；地端改用 Bearer token                                                       |
+| MCP 的 OAuth 登入                | 已實作且測試通過（模擬用戶端）；尚未以真實用戶端驗證          | 內建 OAuth 2.1 授權伺服器取代 Cloudflare Access Managed OAuth。`oauth.test.ts` 18 項；未與 Claude、ChatGPT 等實際連線 |
+| 登入雙重驗證（地端新增）         | 已實作且測試通過；尚未以實體驗證器 App 驗證                   | TOTP 與備援碼。`two-factor.test.ts` 16 項（含 RFC 6238 測試向量）                                                     |
 | Web Push 通知                    | 已實作但尚未驗證                                              | VAPID 金鑰產生有測試；實際推播需要瀏覽器訂閱與推播服務，未測                                                          |
 | Demo 模式                        | 已實作但尚未驗證                                              | `DEMO_MODE` 會傳給上游；地端仍要求登入。未測試                                                                        |
 | 資料匯出／匯入                   | 部分相容                                                      | 上游沒有使用者層級的匯出功能；地端提供備份還原與 D1 匯入。D1 匯入以合成的傾印檔在 Docker 內驗證過，未以真實匯出檔驗證 |
