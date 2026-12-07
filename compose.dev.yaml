@@ -1,0 +1,44 @@
+# ALL SET 地端部署（開發／測試環境）
+#
+#   docker compose -f compose.dev.yaml up -d --build
+#
+# 與正式環境（compose.yaml）完全隔離：不同的 project 名稱、不同的 volume、不同的 port，
+# 加密金鑰也是另外產生的。這個環境只放 mock 與虛構資料，不要輸入真實的銀行帳密。
+name: all-set-dev
+
+services:
+  allset:
+    image: all-set-tw-onprem:dev
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: "no"
+    ports:
+      - "127.0.0.1:${ALLSET_DEV_PORT:-18787}:8787"
+    env_file:
+      - path: .env.dev
+        required: false
+    environment:
+      TZ: ${TZ:-Asia/Taipei}
+      # 開發環境不自動同步，避免誤連外部服務。
+      ALLSET_SCHEDULER_ENABLED: ${ALLSET_SCHEDULER_ENABLED:-false}
+      ALLSET_BACKUP_ENABLED: "false"
+    volumes:
+      - allset-dev-data:/data
+      - allset-dev-secrets:/secrets
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g,mode=1777
+      - /home/node:size=64m,uid=1000,gid=1000,mode=0700
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./onprem/docker/seccomp-chromium.json
+    mem_limit: 2g
+    pids_limit: 1024
+    stop_grace_period: 30s
+
+volumes:
+  allset-dev-data:
+  allset-dev-secrets:

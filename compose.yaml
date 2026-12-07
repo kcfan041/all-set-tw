@@ -1,0 +1,79 @@
+# ALL SET 地端部署（正式環境）
+#
+#   docker compose up -d
+#
+# 第一次啟動後，執行 `docker compose logs allset` 取得設定權杖，
+# 再開啟 http://localhost:8787/onprem/setup 建立管理員帳號。
+# 完整說明見 onprem/docs/DEPLOYMENT.md。
+#
+# 不需要 Cloudflare 帳號或任何雲端服務。所有設定都有安全的預設值；
+# 需要調整時複製 .env.example 為 .env 再修改。
+name: all-set
+
+services:
+  allset:
+    image: all-set-tw-onprem:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        ALLSET_BUILD_COMMIT: ${ALLSET_BUILD_COMMIT:-unknown}
+        ALLSET_BUILD_UPSTREAM_VERSION: ${ALLSET_BUILD_UPSTREAM_VERSION:-unknown}
+    restart: unless-stopped
+
+    # 預設只綁定本機 loopback：同一台電腦以外的裝置連不到。
+    # 要讓區域網路或反向代理存取，必須自行在 .env 設定（見 DEPLOYMENT.md「對外存取」）。
+    ports:
+      - "${ALLSET_BIND_ADDRESS:-127.0.0.1}:${ALLSET_PORT:-8787}:8787"
+
+    # .env 不存在也能啟動。
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: ${TZ:-Asia/Taipei}
+
+    volumes:
+      # 金融資料與加密金鑰分屬不同 volume：備份或搬移資料時不會連同金鑰帶走。
+      - allset-data:/data
+      - allset-secrets:/secrets
+
+    # ---- 容器強化 ----
+    # 非 root（映像檔內建 USER node）、唯讀根檔案系統、不保留任何 Linux capability。
+    read_only: true
+    tmpfs:
+      # 瀏覽器的暫存設定檔只存在記憶體，容器停止即消失。
+      - /tmp:size=1g,mode=1777
+      - /home/node:size=64m,uid=1000,gid=1000,mode=0700
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      # Docker 預設設定 + 放行 Chromium sandbox 建立 user namespace 所需的系統呼叫。
+      # 有了它才能在不加 --no-sandbox 的情況下執行瀏覽器。產生方式見 onprem/docker/build-seccomp.mjs。
+      - seccomp=./onprem/docker/seccomp-chromium.json
+
+    # ---- 資源限制（可依主機調整；瀏覽器同步時約需 1 GB）----
+    mem_limit: ${ALLSET_MEMORY_LIMIT:-2g}
+    cpus: ${ALLSET_CPU_LIMIT:-2}
+    pids_limit: 1024
+
+    # 給進行中的同步收尾的時間；逾時未完成的工作會在下次啟動時由 Queue 重新投遞。
+    stop_grace_period: 60s
+
+    healthcheck:
+      test: ["CMD", "node", "/app/cli.mjs", "healthcheck"]
+      interval: 30s
+      timeout: 6s
+      start_period: 40s
+      retries: 3
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  allset-data:
+  allset-secrets:

@@ -1,0 +1,62 @@
+# 選用元件範例。複製需要的段落到 compose.override.yaml（Docker Compose 會自動合併），
+# 再執行 `docker compose up -d`。這些都不是核心功能所必需。
+
+services:
+  # -------------------------------------------------------------------------
+  # 範例一：本機 AI（Ollama）——驗證碼辨識與交易分類都在這台主機上完成，資料不外流。
+  #
+  # 在 .env 設定：
+  #   AI_PROVIDER=ollama
+  #   AI_VISION_MODEL=gemma3:12b
+  #   AI_CLASSIFICATION_MODEL=gemma3:12b
+  #   AI_ALLOW_FINANCIAL_DATA=true      # 模型在本機，資料不會離開主機
+  # 啟動後下載模型：
+  #   docker compose exec ollama ollama pull gemma3:12b
+  # -------------------------------------------------------------------------
+  ollama:
+    image: ollama/ollama:latest # 正式使用請固定為明確的版本
+    restart: unless-stopped
+    volumes:
+      - ollama-models:/root/.ollama
+    # 不對主機開放 port；只有 allset 容器連得到。
+
+  # -------------------------------------------------------------------------
+  # 範例二：HTTPS 反向代理（Caddy）——要從區域網路或其他裝置連線時使用。
+  #
+  # 在 .env 設定：
+  #   ALLSET_PUBLIC_URL=https://allset.home.example
+  #   ALLSET_TRUST_PROXY=true
+  # 並維持 ALLSET_BIND_ADDRESS=127.0.0.1（外部一律經由 Caddy 進來）。
+  # Caddyfile 範例見 onprem/docs/DEPLOYMENT.md。
+  # -------------------------------------------------------------------------
+  caddy:
+    image: caddy:2 # 正式使用請固定為明確的版本
+    restart: unless-stopped
+    ports:
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - allset
+
+  # -------------------------------------------------------------------------
+  # 範例三：以 Docker secrets 提供加密金鑰（取代自動產生）。
+  #
+  #   openssl rand -hex 32 > ./allset_encryption_key && chmod 600 ./allset_encryption_key
+  # -------------------------------------------------------------------------
+  allset:
+    environment:
+      CONFIG_ENCRYPTION_KEY_FILE: /run/secrets/allset_encryption_key
+    secrets:
+      - allset_encryption_key
+
+secrets:
+  allset_encryption_key:
+    file: ./allset_encryption_key
+
+volumes:
+  ollama-models:
+  caddy-data:
+  caddy-config:

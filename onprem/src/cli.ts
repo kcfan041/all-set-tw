@@ -19,6 +19,7 @@ import {
   restoreBackup,
   verifyBackup,
 } from "./backup";
+import { LocalBrowserBinding } from "./browser/binding";
 import { loadConfig, type OnPremConfig } from "./config";
 import { openSqliteDatabase } from "./d1/database";
 import {
@@ -40,6 +41,7 @@ const USAGE = `ALL SET 地端管理工具
 
   status                          顯示資料庫、migration、Queue 與排程狀態
   healthcheck                     檢查服務是否正常（供容器 HEALTHCHECK 使用）
+  browser-check                   實際啟動一次 Chromium，確認 sandbox 與相依套件正常
 
   admin create <帳號>             建立管理員（密碼由標準輸入讀取）
   admin passwd <帳號>             重設管理員密碼並登出所有瀏覽器
@@ -130,11 +132,15 @@ function openApp(config: OnPremConfig) {
   return openSqliteDatabase(config.appDatabaseFile);
 }
 
-/** 以平台資料庫的心跳判斷服務是否仍在執行。 */
+/**
+ * 判斷服務是否仍在執行：正常關機會留下 stopped 標記；沒有標記時（例如被強制終止）
+ * 以最近一次心跳的時間判斷。
+ */
 function ensureServerStopped(config: OnPremConfig, force: boolean) {
   if (force || !existsSync(config.platformDatabaseFile)) return;
   const db = new Database(config.platformDatabaseFile, { readonly: true });
   try {
+    if (getPlatformMeta(db, "server_state") === "stopped") return;
     const row = db
       .prepare(
         "SELECT MAX(started_at) AS at FROM scheduler_runs WHERE task = 'heartbeat'",
@@ -156,6 +162,7 @@ function formatTime(value: number | null | undefined) {
 }
 
 async function run(args: string[]) {
+  process.umask(0o077);
   const [command, ...rest] = args;
   if (!command || command === "help" || command === "--help") {
     process.stdout.write(USAGE);
@@ -179,6 +186,24 @@ async function run(args: string[]) {
       { signal: AbortSignal.timeout(5_000) },
     );
     if (!response.ok) fail(`healthcheck failed: HTTP ${response.status}`);
+    return;
+  }
+
+  if (command === "browser-check") {
+    const browser = new LocalBrowserBinding({
+      executablePath: config.browser.executablePath,
+      maxSessions: 1,
+      sandbox: config.browser.sandbox,
+      headless: true,
+      proxyServer: config.browser.proxyServer,
+      extraArgs: config.browser.extraArgs,
+    });
+    const result = await browser.selfTest();
+    await browser.dispose();
+    if (!result.ok) fail(`瀏覽器無法啟動：${result.error}`);
+    process.stdout.write(
+      `瀏覽器可以正常啟動（sandbox：${config.browser.sandbox ? "啟用" : "停用"}）。\n`,
+    );
     return;
   }
 

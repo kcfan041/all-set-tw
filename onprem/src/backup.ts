@@ -6,6 +6,7 @@
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -187,10 +188,10 @@ export function restoreBackup(input: {
         renameSync(current, path.join(replaced, `${file}${suffix}`));
     }
   }
-  for (const file of manifest.files)
-    copyFileSync(
-      path.join(source, file.name),
-      path.join(input.dataDirectory, file.name),
-    );
+  for (const file of manifest.files) {
+    const target = path.join(input.dataDirectory, file.name);
+    copyFileSync(path.join(source, file.name), target);
+    chmodSync(target, 0o600);
+  }
   return { manifest, replaced };
 }

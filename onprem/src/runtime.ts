@@ -38,6 +38,7 @@ import { SetupTokenManager } from "./setup-token";
 type SqliteDatabase = Database.Database;
 
 export const SYNC_QUEUE_NAME = "taiwan-fin-hub-sync";
+export const SERVER_STATE_KEY = "server_state";
 
 export class PendingMigrationsError extends Error {
   constructor(readonly pending: string[]) {
@@ -366,6 +367,7 @@ export async function createRuntime(
 
     /** 啟動背景工作：Queue consumer 與排程。HTTP 伺服器由 main.ts 另外啟動。 */
     startBackground() {
+      setPlatformMeta(platformSqlite, SERVER_STATE_KEY, "running");
       scheduler.markInterruptedRuns();
       queue.start(consumeQueue);
       queueStarted = true;
@@ -409,6 +411,9 @@ export async function createRuntime(
       fubonEgress.dispose();
       cryptoBrowserEgress.dispose();
       await browser?.dispose();
+      // 正常關機的標記：讓 restore／import-d1 不必等心跳過期。
+      if (queueStarted && platformSqlite.open)
+        setPlatformMeta(platformSqlite, SERVER_STATE_KEY, "stopped");
       closeDatabases();
     },
   };

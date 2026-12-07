@@ -1,0 +1,41 @@
+# 只把建置需要的原始碼送進 build context；機密與本機資料一律排除。
+.git
+.github
+.vscode
+.wrangler
+.wrangler-config
+**/.wrangler
+**/node_modules
+**/dist
+**/test-results
+**/playwright-report
+**/.svelte-check
+*.tsbuildinfo
+
+# 機密與本機資料
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+*.local
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
+data
+secrets
+backups
+
+# 建置不需要的內容（images/mcp-*.png 會被前端引用，其餘圖片不需要）
+images/screenshots
+images/releases
+images/deploy-*.png
+docs
+onprem/docs
+apps/worker/tests
+apps/web/e2e
+onprem/tests
+compose*.yaml
+Dockerfile
+*.md

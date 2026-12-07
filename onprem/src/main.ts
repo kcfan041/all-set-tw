@@ -20,6 +20,8 @@ function isTruthy(value: string | undefined, fallback: boolean) {
 }
 
 async function main() {
+  // 資料庫、備份與金鑰檔一律只有擁有者可以讀寫。
+  process.umask(0o077);
   const redactor = new Redactor();
   installRedactedConsole(redactor);
 
@@ -75,6 +77,26 @@ async function main() {
       "[onprem] Chromium sandbox 已被停用（ALLSET_BROWSER_SANDBOX=false）。建議改用 compose.yaml 內附的 seccomp 設定並重新啟用。",
     );
 
+  // 啟動後實際開一次瀏覽器：sandbox 或相依套件有問題時，現在就讓操作者知道，
+  // 而不是等到第一次同步才失敗。結果不影響其他功能。
+  void runtime.browser?.selfTest().then((result) => {
+    if (result.ok) {
+      console.info(JSON.stringify({ event: "onprem_browser_ready" }));
+      return;
+    }
+    console.error(
+      [
+        "[onprem] 無法啟動 Chromium，需要瀏覽器的銀行連接器將無法同步。",
+        `原因：${result.error}`,
+        config.browser.sandbox
+          ? "若訊息與 sandbox／namespace 有關：請確認以 compose.yaml 啟動（已套用 seccomp 設定）。主機不允許非特權 user namespace 時，請參考 onprem/docs/DEPLOYMENT.md「瀏覽器 sandbox」。"
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
+  });
+
   const setupToken = runtime.issueSetupTokenIfNeeded();
   if (setupToken) {
     // 直接寫到 stdout：這一行是給操作者看的，不經過日誌遮蔽。
@@ -83,7 +105,8 @@ async function main() {
         "",
         "================================================================",
         " ALL SET 首次設定",
-        ` 請開啟 http://localhost:${config.port}/onprem/setup 建立管理員帳號。`,
+        ` 請開啟 ${config.publicUrl?.origin ?? `http://localhost:${config.port}`}/onprem/setup 建立管理員帳號`,
+        " （若在 .env 改過 ALLSET_PORT，請改用該 port）。",
         ` 設定權杖：${setupToken}`,
         " （建立帳號後即失效；重新啟動會產生新的權杖）",
         "================================================================",

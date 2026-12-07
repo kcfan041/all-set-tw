@@ -133,7 +133,7 @@ export class LocalBrowserBinding {
       if (!sessionId && method === "POST")
         return this.acquire(url.searchParams, signal ?? undefined);
       if (sessionId && method === "DELETE") {
-        const closed = await this.close(sessionId, 1, "Closed by client");
+        const closed = await this.close(sessionId, 1, "Closed by client", 750);
         return closed
           ? json({ status: "closed" })
           : json({ error: "Session not found." }, 404);
@@ -409,12 +409,42 @@ export class LocalBrowserBinding {
     this.history.length = Math.min(this.history.length, HISTORY_LIMIT);
   }
 
-  private async close(sessionId: string, reason: number, text: string) {
+  /** 實際啟動一次 Chromium 再關閉；用來在啟動時及早發現 sandbox 或相依套件問題。 */
+  async selfTest(): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      const session = await this.launch(DEFAULT_KEEP_ALIVE_MS);
+      await this.close(session.id, 7, "Self test");
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  private async close(
+    sessionId: string,
+    reason: number,
+    text: string,
+    /** 先給瀏覽器這麼久自行結束（用戶端通常同時送出了 CDP 的 Browser.close）。 */
+    graceMs = 0,
+  ) {
     const session = this.sessions.get(sessionId);
     if (!session) return false;
     const child = session.process;
+    const exited = () => child.exitCode !== null || child.signalCode !== null;
+    if (graceMs > 0 && !exited()) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, graceMs);
+        child.once("exit", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
     this.finalize(session, reason, text);
-    if (child.exitCode === null && child.signalCode === null) {
+    if (!exited()) {
       await new Promise<void>((resolve) => {
         const force = setTimeout(() => {
           child.kill("SIGKILL");

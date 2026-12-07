@@ -132,6 +132,26 @@ describe("加密金鑰", () => {
     ).toBe("f".repeat(64));
   });
 
+  it("金鑰確定遺失時，只有明確同意才會改用新金鑰", async () => {
+    await storeEncryptedSettings("an-old-key-that-is-no-longer-available");
+    expect(() =>
+      resolveEncryptionKey(
+        { ALLSET_ACCEPT_NEW_ENCRYPTION_KEY: "false" },
+        secrets,
+        app,
+      ),
+    ).toThrow(EncryptionKeyMissingError);
+    const accepted = resolveEncryptionKey(
+      { ALLSET_ACCEPT_NEW_ENCRYPTION_KEY: "true" },
+      secrets,
+      app,
+    );
+    expect(accepted.source).toBe("generated");
+    expect(accepted.key).not.toBe("an-old-key-that-is-no-longer-available");
+    // 新金鑰已保存；之後不帶旗標也能啟動。
+    expect(resolveEncryptionKey({}, secrets, app).key).toBe(accepted.key);
+  });
+
   it("拒絕過短的金鑰", () => {
     expect(() =>
       resolveEncryptionKey(

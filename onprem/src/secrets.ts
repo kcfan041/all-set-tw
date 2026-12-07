@@ -87,7 +87,12 @@ export function resolveEncryptionKey(
     return { key, source: "file" };
   }
 
-  if (hasEncryptedData(db))
+  // 金鑰確定遺失時，使用者可以明確選擇放棄既有的連線設定並改用新金鑰；
+  // 之後需在網頁上將各資料來源解除連結並重新輸入帳密。這絕不是預設行為。
+  const acceptNewKey = ["1", "true", "yes", "on"].includes(
+    (env.ALLSET_ACCEPT_NEW_ENCRYPTION_KEY ?? "").trim().toLowerCase(),
+  );
+  if (hasEncryptedData(db) && !acceptNewKey)
     throw new EncryptionKeyMissingError(secretsDirectory);
 
   const key = randomBytes(32).toString("hex");
