@@ -7,7 +7,10 @@ import { ConfigError, loadConfig } from "./config";
 import { MigrationError } from "./d1/migrations";
 import { installRedactedConsole, Redactor } from "./logging/redact";
 import { createRuntime, PendingMigrationsError } from "./runtime";
-import { EncryptionKeyMissingError } from "./secrets";
+import {
+  EncryptionKeyMismatchError,
+  EncryptionKeyMissingError,
+} from "./secrets";
 
 declare const __ONPREM_BUILD_INFO__: Record<string, unknown> | undefined;
 
@@ -156,6 +159,7 @@ main().catch((error: unknown) => {
   if (
     error instanceof ConfigError ||
     error instanceof EncryptionKeyMissingError ||
+    error instanceof EncryptionKeyMismatchError ||
     error instanceof PendingMigrationsError ||
     error instanceof MigrationError
   ) {

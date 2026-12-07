@@ -38,6 +38,52 @@ export class EncryptionKeyMissingError extends Error {
   }
 }
 
+export class EncryptionKeyMismatchError extends Error {
+  constructor() {
+    super(
+      [
+        "目前的加密金鑰無法解開資料庫內任何一筆連線設定，拒絕啟動。",
+        "這通常代表提供的金鑰不是當初加密這些資料的那一把（例如還原了備份或匯入了資料，卻沒有帶上原本的金鑰）。",
+        "請以 CONFIG_ENCRYPTION_KEY／CONFIG_ENCRYPTION_KEY_FILE 提供原本的金鑰。",
+        "若原金鑰已確定遺失，請參考 onprem/docs/SECURITY.md 的「金鑰遺失」章節。",
+      ].join("\n"),
+    );
+    this.name = "EncryptionKeyMismatchError";
+  }
+}
+
+export function acceptsNewEncryptionKey(env: Environment) {
+  return ["1", "true", "yes", "on"].includes(
+    (env.ALLSET_ACCEPT_NEW_ENCRYPTION_KEY ?? "").trim().toLowerCase(),
+  );
+}
+
+/**
+ * 啟動前確認金鑰與資料相符：至少要能解開一筆既有的連線設定。
+ * 金鑰錯誤卻照常啟動的話，新舊設定會以不同金鑰加密，事後很難收拾。
+ * 使用者明確同意換新金鑰（金鑰遺失流程）時略過。
+ */
+export async function verifyEncryptionKey(
+  db: SqliteDatabase,
+  key: string,
+  env: Environment,
+  decrypt: (encrypted: string, secret: string) => Promise<unknown>,
+) {
+  if (!hasEncryptedData(db) || acceptsNewEncryptionKey(env)) return;
+  const rows = db
+    .prepare("SELECT encrypted_config FROM connector_settings")
+    .all() as { encrypted_config: string }[];
+  for (const row of rows) {
+    try {
+      await decrypt(row.encrypted_config, key);
+      return;
+    } catch {
+      // 試下一筆：金鑰遺失流程之後，舊的設定會一直無法解密，直到被解除連結。
+    }
+  }
+  throw new EncryptionKeyMismatchError();
+}
+
 function writeSecretFile(file: string, content: string) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   writeFileSync(file, content, { mode: 0o600, flag: "wx" });
@@ -89,10 +135,7 @@ export function resolveEncryptionKey(
 
   // 金鑰確定遺失時，使用者可以明確選擇放棄既有的連線設定並改用新金鑰；
   // 之後需在網頁上將各資料來源解除連結並重新輸入帳密。這絕不是預設行為。
-  const acceptNewKey = ["1", "true", "yes", "on"].includes(
-    (env.ALLSET_ACCEPT_NEW_ENCRYPTION_KEY ?? "").trim().toLowerCase(),
-  );
-  if (hasEncryptedData(db) && !acceptNewKey)
+  if (hasEncryptedData(db) && !acceptsNewEncryptionKey(env))
     throw new EncryptionKeyMissingError(secretsDirectory);
 
   const key = randomBytes(32).toString("hex");

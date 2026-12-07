@@ -108,6 +108,9 @@ Cloudflare 上，Access 在 Worker 之前擋下所有未登入的請求。地端
 
 資料庫已有加密資料但找不到金鑰時，服務**拒絕啟動**並說明原因，不會自動產生新金鑰。
 
+啟動時還會確認金鑰與資料相符：金鑰無法解開資料庫內任何一筆連線設定時同樣拒絕啟動
+（例如還原了備份卻帶錯金鑰）。這避免新舊設定以不同的金鑰並存。
+
 復原方式：
 
 1. 找回原金鑰（secrets volume 的備份、密碼管理器），放回 `/secrets/config-encryption-key` 或以環境變數提供。
@@ -115,7 +118,7 @@ Cloudflare 上，Access 在 Worker 之前擋下所有未登入的請求。地端
    可以明確同意改用一把新金鑰：
 
    ```bash
-   # 只在這一次啟動帶上這個變數；確認可以登入後就把它拿掉
+   # 帶著這個變數啟動；等到至少重新連結一個資料來源之後再拿掉
    ALLSET_ACCEPT_NEW_ENCRYPTION_KEY=true docker compose up -d
    ```
 

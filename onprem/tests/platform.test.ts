@@ -23,7 +23,10 @@ import { Redactor } from "../src/logging/redact";
 import { createAssetsBinding } from "../src/platform/assets";
 import { LocalDurableObjectNamespace } from "../src/platform/durable-objects";
 import { initializePlatformDatabase } from "../src/platform/platform-db";
+import { loadConfig } from "../src/config";
+import { createRuntime } from "../src/runtime";
 import {
+  EncryptionKeyMismatchError,
   EncryptionKeyMissingError,
   generateVapidKeys,
   resolveEncryptionKey,
@@ -34,6 +37,7 @@ import {
   setUpAdministrator,
   startTestRuntime,
   temporaryDirectory,
+  testEnvironment,
 } from "./helpers/runtime";
 
 describe("加密金鑰", () => {
@@ -171,6 +175,52 @@ describe("加密金鑰", () => {
     expect(() =>
       resolveVapidKeys({ VAPID_PUBLIC_KEY: "only-one" }, secrets),
     ).toThrow(/together/);
+  });
+
+  it("金鑰與資料不符時拒絕啟動，而不是讓新舊設定以不同金鑰並存", async () => {
+    const root = temporaryDirectory();
+    try {
+      const environment = testEnvironment(root.directory);
+      const first = await createRuntime(loadConfig(environment), {
+        environment,
+      });
+      const client = await setUpAdministrator(first);
+      const saved = await client.json("/api/connectors/max/settings", "PUT", {
+        config: {
+          accessKey: "synthetic-access",
+          secretKey: "synthetic-secret",
+        },
+      });
+      expect(saved.status).toBe(200);
+      await first.stop();
+
+      // 例如：還原了備份或搬移了資料，卻提供了另一把金鑰。
+      const wrongKey = {
+        ...environment,
+        CONFIG_ENCRYPTION_KEY: "b".repeat(64),
+      };
+      await expect(
+        createRuntime(loadConfig(wrongKey), { environment: wrongKey }),
+      ).rejects.toBeInstanceOf(EncryptionKeyMismatchError);
+
+      // 原本的金鑰（secrets 目錄內）仍可正常啟動。
+      const again = await createRuntime(loadConfig(environment), {
+        environment,
+      });
+      await again.stop();
+
+      // 金鑰遺失流程：明確同意後才以新金鑰啟動。
+      const accepted = {
+        ...wrongKey,
+        ALLSET_ACCEPT_NEW_ENCRYPTION_KEY: "true",
+      };
+      const replaced = await createRuntime(loadConfig(accepted), {
+        environment: accepted,
+      });
+      await replaced.stop();
+    } finally {
+      root.remove();
+    }
   });
 });
 

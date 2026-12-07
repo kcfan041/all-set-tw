@@ -8,6 +8,7 @@ import worker, {
   FubonEgress,
   MegabankEgress,
 } from "../../apps/worker/src/index";
+import { decryptJson } from "../../apps/worker/src/platform/crypto";
 import type { Env, SyncQueueMessage } from "../../apps/worker/src/platform/env";
 import { createAiBinding } from "./ai/binding";
 import { AssertionAuthority } from "./auth/assertion";
@@ -32,7 +33,11 @@ import {
 } from "./platform/platform-db";
 import { LocalScheduler } from "./platform/scheduler";
 import { SqliteQueue } from "./queue/sqlite-queue";
-import { resolveEncryptionKey, resolveVapidKeys } from "./secrets";
+import {
+  resolveEncryptionKey,
+  resolveVapidKeys,
+  verifyEncryptionKey,
+} from "./secrets";
 import { SetupTokenManager } from "./setup-token";
 
 type SqliteDatabase = Database.Database;
@@ -177,6 +182,12 @@ export async function createRuntime(
       environment,
       config.secretsDirectory,
       appSqlite,
+    );
+    await verifyEncryptionKey(
+      appSqlite,
+      encryption.key,
+      environment,
+      decryptJson,
     );
     vapid = resolveVapidKeys(environment, config.secretsDirectory);
   } catch (error) {

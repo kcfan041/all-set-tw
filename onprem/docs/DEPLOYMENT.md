@@ -440,8 +440,9 @@ docker compose run --rm allset sh -c 'cp /data/backups/pre-migration-<時間>.sq
 
 匯入後，銀行看到的連線來源會從 Cloudflare 的機房變成你的網路，部分銀行可能要求重新驗證裝置或簡訊。
 
-**驗證狀態：** 匯入指令的機制（在單一交易內執行 SQL、接續套用較新的 migration、金鑰相容）已有自動化測試；
-但「真實的 `wrangler d1 export` 輸出檔」沒有實測過——開發過程沒有 Cloudflare 帳號。列為人工驗收項目。
+**驗證狀態：** 上面的步驟已在 Docker 內以**合成的** SQL 傾印檔完整操作過一次（匯入、沒有原金鑰時拒絕啟動、提供原金鑰後資料與連線設定可用），見 [TEST_REPORT.md](TEST_REPORT.md)。「真實的 `wrangler d1 export` 輸出檔」沒有實測過——開發過程沒有 Cloudflare 帳號。列為人工驗收項目。
+
+如果提供的金鑰不是原本那一把，服務會拒絕啟動並說明原因，不會帶著錯誤的金鑰運作。
 
 ## 瀏覽器 sandbox
 
@@ -468,13 +469,13 @@ docker compose run --rm allset sh -c 'cp /data/backups/pre-migration-<時間>.sq
 
 ## 疑難排解
 
-| 現象                                         | 處理                                                                               |
-| -------------------------------------------- | ---------------------------------------------------------------------------------- |
-| 開啟網頁顯示 `This host name is not allowed` | 你用的不是 `localhost`。把主機名稱或 IP 加到 `ALLSET_ALLOWED_HOSTS`                |
-| 啟動失敗：找不到加密金鑰                     | 見 [SECURITY.md](SECURITY.md)「金鑰遺失」                                          |
-| 登入一直失敗後被鎖定                         | 等 15 分鐘，或 `allset admin passwd <帳號>` 重設密碼                               |
-| 忘記管理員密碼                               | `docker compose exec allset allset admin passwd <帳號>`                            |
-| 寫入操作回 403 `Cross-site request rejected` | 經由反向代理時，確認代理有保留 `Host` 標頭並設定 `ALLSET_PUBLIC_URL`               |
-| 同步顯示瀏覽器忙碌                           | 同時進行的瀏覽器同步已達上限，稍後會自動重試；可調高 `ALLSET_BROWSER_MAX_SESSIONS` |
-| 同步顯示驗證碼辨識服務無法使用               | AI 未啟用。到該資料來源的同步畫面手動輸入驗證碼，或設定 AI provider                |
-| 容器不斷重啟                                 | `docker compose logs allset` 的最後幾行會說明原因                                  |
+| 現象                                                   | 處理                                                                               |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| 開啟網頁顯示 `This host name is not allowed`           | 你用的不是 `localhost`。把主機名稱或 IP 加到 `ALLSET_ALLOWED_HOSTS`                |
+| 啟動失敗：找不到加密金鑰，或金鑰無法解開既有的連線設定 | 見 [SECURITY.md](SECURITY.md)「金鑰遺失」                                          |
+| 登入一直失敗後被鎖定                                   | 等 15 分鐘，或 `allset admin passwd <帳號>` 重設密碼                               |
+| 忘記管理員密碼                                         | `docker compose exec allset allset admin passwd <帳號>`                            |
+| 寫入操作回 403 `Cross-site request rejected`           | 經由反向代理時，確認代理有保留 `Host` 標頭並設定 `ALLSET_PUBLIC_URL`               |
+| 同步顯示瀏覽器忙碌                                     | 同時進行的瀏覽器同步已達上限，稍後會自動重試；可調高 `ALLSET_BROWSER_MAX_SESSIONS` |
+| 同步顯示驗證碼辨識服務無法使用                         | AI 未啟用。到該資料來源的同步畫面手動輸入驗證碼，或設定 AI provider                |
+| 容器不斷重啟                                           | `docker compose logs allset` 的最後幾行會說明原因                                  |

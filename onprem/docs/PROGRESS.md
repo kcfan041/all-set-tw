@@ -1,0 +1,120 @@
+# 開發進度
+
+> 接手或恢復工作時，依序閱讀：根目錄 `AGENTS.md` → 本檔 → [MIGRATION_PLAN.md](MIGRATION_PLAN.md) →
+> [ARCHITECTURE.md](ARCHITECTURE.md) → [ADR 0001](adr/0001-node-host-with-platform-adapters.md) →
+> `git status` → `git log --oneline main..on-premises`。
+> 已驗證的技術決策不要重新調查，除非出現新的證據。
+
+最後更新：2026-12-07
+
+## 目前狀態
+
+**Phase 0–10 的可自動化部分已完成。** 平台層（Runtime、資料庫、Queue、排程、瀏覽器、身分驗證、Docker）
+已實作並通過測試。剩下的工作都需要人工介入：以真實銀行帳戶驗證、在其他主機平台驗證、以真實模型評估 AI。
+
+- 分支：`on-premises`（已推送到 `origin`，即 `kcfan041/all-set-tw`）
+- 上游基準：`main` = `upstream/main` = v1.9.1（`54cc6bc7`）
+- 沒有向上游提交任何 PR、沒有建立 release、沒有對外部署。
+
+## 已完成
+
+| Phase  | 項目                                                                                                                | Commit           |
+| ------ | ------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| 0      | Fork、clone、`upstream` remote、`on-premises` 分支；確認 MIT 授權                                                   | —                |
+| 1      | Baseline：上游測試在 Windows 與 Linux 的結果；原始碼與 Cloudflare 依賴調查                                          | —                |
+| 2      | 決定採用 Node.js 主機 + binding Adapter                                                                             | ADR 0001         |
+| 5      | 上游唯一的修改：`accessMiddleware` 的 `ONPREM_AUTH` seam                                                            | `0496752`        |
+| 3–5、7 | `onprem/`：D1 相容層、migration、Queue、排程器、瀏覽器、AI、Durable Object、靜態檔、身分驗證、金鑰、備份、CLI、測試 | `54bf218`        |
+| 8      | Dockerfile、compose、seccomp 設定、啟動時瀏覽器自我檢測、正常關機標記                                               | `1e609e5`        |
+| 10     | 文件                                                                                                                | `173c3e6` 及之後 |
+
+## 關鍵技術決策（都已有依據，不需重新討論）
+
+| 決策                                                            | 依據                                                                                                  |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Node.js 主機，而非 workerd／Miniflare                           | 上游記錄本機 workerd 無法與中信完成 TLS；Miniflare 的 Queue 不持久化；AI 與 Access 無本機實作。見 ADR |
+| 把 Cloudflare 的 binding 型別當作 Adapter 介面，不另建抽象層    | 上游所有平台存取都經過 `Env`；另建抽象需修改數百個檔案                                                |
+| 不替換 `@cloudflare/puppeteer`，改為實作 binding 那一側的協定   | SDK 只透過 `binding.fetch()` 溝通；17 個連接器檔案完全不動                                            |
+| better-sqlite3，而非 `node:sqlite`                              | 需要 `stmt.readonly`／`stmt.reader` 才能正確回報 `meta.changes`；有成熟的同步交易與 `VACUUM INTO`     |
+| `app.sqlite` 與 `platform.sqlite` 分開                          | 前者 schema 與 D1 完全一致，可互相匯入匯出                                                            |
+| `onprem/` 是獨立 npm 專案，不加入根目錄 workspaces              | 根目錄 `package.json` 與 lockfile 零修改 → 合併上游零衝突，Workers Builds 不受影響                    |
+| 主機層驗證 + 上游 middleware 再驗一次（短效 HMAC 憑證）         | MCP 在 Worker 內部呼叫 `/api` 時只轉送 `Cf-Access-Jwt-Assertion` 與 `Cookie`                          |
+| Chromium sandbox 保持啟用，以自訂 seccomp 設定放行 4 個系統呼叫 | 實測：Docker 預設 seccomp 下 sandbox 無法啟動；自訂設定 + `cap_drop: ALL` 可以                        |
+| AI 預設停用；分類另需 `AI_ALLOW_FINANCIAL_DATA`                 | 分類會送出交易資料                                                                                    |
+| 分類被停用時回報上游的「額度用完」錯誤碼（3036）                | 其他錯誤會讓上游把交易永久標成無法分類                                                                |
+
+## 途中發現並修正的問題
+
+| 問題                                                                    | 發現方式                                   | 修正                                                  |
+| ----------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------- |
+| `?NNN` 編號參數在 better-sqlite3 是具名參數，直接依位置綁定會失敗       | 把上游測試跑在地端 D1 層上，118 個測試失敗 | `d1/database.ts`：偵測後改以 `{ "1": … }` 綁定        |
+| `better-sqlite3` 在 Docker 內被 `npm ci` 觸發 `node-gyp rebuild` 而失敗 | 第一次建置映像檔                           | 套件已內含各平台的預先編譯檔；改用 `--ignore-scripts` |
+| 前端引用 `images/mcp-*.png`，被 `.dockerignore` 排除                    | 映像檔建置失敗                             | 只排除不需要的圖片                                    |
+| 正常停止後 `restore` 仍判定服務在執行（心跳未過期）                     | 在 Docker 內實際操作還原流程               | 關機時寫入 `server_state=stopped` 標記                |
+| 關閉瀏覽器 session 時 SDK 會印出 `TargetCloseError`                     | Linux 容器內的測試輸出                     | DELETE 時先給瀏覽器 750 ms 自行結束                   |
+| 資料庫檔案權限為 0644                                                   | 檢查容器內的檔案                           | 啟動時 `umask(077)`                                   |
+| 金鑰與資料不符時仍會啟動，直到同步才失敗                                | 在 Docker 內演練 D1 匯入流程               | 啟動時確認金鑰至少能解開一筆既有設定，否則拒絕啟動    |
+
+## 測試結果摘要
+
+詳見 [TEST_REPORT.md](TEST_REPORT.md)。
+
+- 上游後端測試跑在地端 D1 相容層：101 個檔案、1166 個測試，全數通過。
+- 地端測試：7 個檔案、71 個測試，全數通過（含真實 Chromium 與端到端同步管線，銀行端為 mock）。
+- 上游的 format／lint／typecheck／後端測試／前端單元測試／建置在 `on-premises` 分支上的結果與 baseline 相同。
+- Docker：乾淨建置、啟動、重啟與重建後資料保留、備份還原、優雅關機、非 root 與 sandbox，皆實際驗證。
+
+## 尚未完成
+
+### 需要人工介入（Blocked）
+
+| 項目                                                   | 阻礙                                               | 解除條件                                                                                      |
+| ------------------------------------------------------ | -------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| 真實銀行登入與同步（全部 22 個來源）                   | 開發過程不使用真實帳密，也不對金融機構發自動化請求 | 帳戶持有人依 [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md) 的人工驗收清單在正式環境執行  |
+| 原生 Linux 主機上的 Chromium sandbox                   | 開發環境只有 Docker Desktop（WSL2）                | 在 Linux 主機（特別是 Ubuntu 24.04）執行 `docker compose up -d` 並檢查 `onprem_browser_ready` |
+| ARM64 實機                                             | 只有 QEMU 模擬；模擬下 sandbox 無法啟動            | 在 ARM64 主機或 Apple Silicon 上驗證                                                          |
+| macOS                                                  | 沒有 macOS 環境                                    | 在 Docker Desktop for macOS 上驗證                                                            |
+| AI 的實際效果                                          | 沒有設定任何模型                                   | 以選定的模型測試驗證碼辨識率與分類品質                                                        |
+| 真實 D1 匯出檔的匯入（合成的傾印檔已在 Docker 內驗證） | 沒有 Cloudflare 帳號                               | 以 `wrangler d1 export` 的輸出執行 `allset import-d1`                                         |
+| Web Push 實際送達                                      | 需要瀏覽器訂閱與推播服務                           | 在瀏覽器訂閱後觸發一次同步通知                                                                |
+
+### 後續工作（未開始）
+
+見 [MIGRATION_PLAN.md](MIGRATION_PLAN.md)「待辦事項」6–14：MCP 的 OAuth、多因素驗證／OIDC、前端的平台化說明、
+相依套件弱點評估、映像檔瘦身、封包擷取驗證、前端 e2e、異地備份、CI。
+
+## 已知風險
+
+1. **地端的銀行相容性完全未經真實驗證。** 這是最大的未知數。來源 IP、TLS 指紋、Chromium 版本都與 Cloudflare 不同。
+2. Chromium sandbox 依賴主機允許非特權 user namespace；不允許時使用者必須在「調整主機」與「關閉 sandbox」之間選擇。
+3. 沒有多因素驗證；對外開放前需要額外的保護層。
+4. 上游新增 binding 時地端需要跟進；`typecheck` 會提示，但需要人去實作。
+
+## 修改的關鍵檔案
+
+上游檔案（僅此兩個）：
+
+- `apps/worker/src/middleware/access.ts`
+- `apps/worker/src/platform/env.ts`
+
+新增：
+
+- `onprem/**`
+- `Dockerfile`、`.dockerignore`、`.env.example`
+- `compose.yaml`、`compose.dev.yaml`、`compose.override.example.yaml`
+
+## 開發環境的殘留物（在本機，不在 repository）
+
+驗證過程在開發機上建立了以下 Docker 資源，可以安全刪除：
+
+- 映像檔：`all-set-tw-onprem:local`、`all-set-tw-onprem:arm64-verify`、`allset-build:verify`
+- Compose project：`all-set-verify`、`all-set-clean`（各含兩個 volume，只有虛構的測試資料）
+- 三個卡在 `Created` 狀態的容器（`kind_hertz`、`allset-t2`、`allset-t4`）：
+  起因是 Docker Desktop 對 `H:` 的 bind mount 卡住，與本專案無關；重新啟動 Docker Desktop 後即可 `docker rm`。
+
+## 下一步
+
+1. 由 repository 擁有者檢視 `on-premises` 分支與本目錄的文件。
+2. 在正式要使用的主機上 `docker compose up -d`，完成首次設定並**備份加密金鑰**。
+3. 從一家銀行開始，依人工驗收清單驗證，把結果填回 [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md)。
+4. 決定是否向上游提出 `ONPREM_AUTH` seam 的 PR（需擁有者授權）。
