@@ -14,6 +14,7 @@ import { createAiBinding } from "./ai/binding";
 import { AssertionAuthority } from "./auth/assertion";
 import { OAuthStore } from "./auth/oauth-store";
 import { AuthStore } from "./auth/store";
+import { createSecretBox, TwoFactorStore } from "./auth/two-factor";
 import {
   AUTO_BACKUP_PREFIX,
   createBackup,
@@ -226,6 +227,10 @@ export async function createRuntime(
   const authority = new AssertionAuthority();
   const auth = new AuthStore(platformSqlite);
   const oauthStore = new OAuthStore(platformSqlite);
+  const twoFactor = new TwoFactorStore(
+    platformSqlite,
+    createSecretBox(encryption.key),
+  );
   const setupToken = new SetupTokenManager(
     platformSqlite,
     config.secretsDirectory,
@@ -360,6 +365,7 @@ export async function createRuntime(
     mcpEnabled: config.mcpEnabled && !config.demoMode,
     oauth: config.mcpOAuthEnabled ? oauthStore : undefined,
     mcpRemoteEnabled: config.mcpRemoteEnabled,
+    twoFactor,
     log,
   });
 
@@ -371,6 +377,7 @@ export async function createRuntime(
     handler,
     auth,
     oauthStore,
+    twoFactor,
     queue,
     scheduler,
     browser,

@@ -134,6 +134,12 @@ export class AuthStore {
       .get(username) as User | undefined;
   }
 
+  findUserById(id: string): User | undefined {
+    return this.db
+      .prepare("SELECT id, username FROM auth_users WHERE id = ?")
+      .get(id) as User | undefined;
+  }
+
   listUsers(): User[] {
     return this.db
       .prepare("SELECT id, username FROM auth_users ORDER BY created_at")

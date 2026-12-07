@@ -60,7 +60,7 @@ export const ORIGIN = "http://localhost:8787";
 
 /** 模擬瀏覽器：保存 Cookie，並在寫入請求附上同源的 Origin。 */
 export class TestClient {
-  private cookie: string | undefined;
+  private readonly jar = new Map<string, string>();
 
   constructor(
     private readonly handler: (request: Request) => Promise<Response>,
@@ -74,16 +74,23 @@ export class TestClient {
     const headers = new Headers(init.headers);
     const url = new URL(pathname, this.origin);
     if (!headers.has("Host")) headers.set("Host", url.host);
-    if (this.cookie && !headers.has("Cookie"))
-      headers.set("Cookie", this.cookie);
+    if (this.jar.size > 0 && !headers.has("Cookie"))
+      headers.set(
+        "Cookie",
+        [...this.jar].map(([name, value]) => `${name}=${value}`).join("; "),
+      );
     const method = (init.method ?? "GET").toUpperCase();
     if (method !== "GET" && init.sameOrigin !== false && !headers.has("Origin"))
       headers.set("Origin", this.origin);
     const response = await this.handler(new Request(url, { ...init, headers }));
-    const setCookie = response.headers.get("Set-Cookie");
-    if (setCookie) {
+    for (const setCookie of response.headers.getSetCookie()) {
       const [pair] = setCookie.split(";");
-      this.cookie = pair!.endsWith("=") ? undefined : pair;
+      const index = pair!.indexOf("=");
+      const name = pair!.slice(0, index);
+      const value = pair!.slice(index + 1);
+      // 空值（Max-Age=0）代表刪除。
+      if (value) this.jar.set(name, value);
+      else this.jar.delete(name);
     }
     return response;
   }

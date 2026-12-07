@@ -16,7 +16,8 @@
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",
-    "better-sqlite3": "13.2.0"
+    "better-sqlite3": "13.2.0",
+    "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
     "@types/better-sqlite3": "9.6.0",

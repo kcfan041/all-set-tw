@@ -16,6 +16,16 @@ import { createOAuthRoutes, MCP_RESOURCE_PATH } from "../auth/oauth";
 import { ACCESS_TOKEN_PREFIX, type OAuthStore } from "../auth/oauth-store";
 import { accountPage, loginPage, messagePage, setupPage } from "../auth/pages";
 import {
+  twoFactorLoginPage,
+  twoFactorSettingsPage,
+} from "../auth/pages-two-factor";
+import {
+  otpauthUri,
+  PENDING_LOGIN_TTL_SECONDS,
+  PendingLoginAuthority,
+  type TwoFactorStore,
+} from "../auth/two-factor";
+import {
   PASSWORD_MIN_LENGTH,
   TOKEN_SCOPES,
   USERNAME_PATTERN,
@@ -43,6 +53,8 @@ export type HostDependencies = {
   oauth?: OAuthStore;
   /** 是否允許從 loopback 以外的主機名稱使用 MCP 與 OAuth。預設關閉。 */
   mcpRemoteEnabled: boolean;
+  /** 登入雙重驗證（TOTP 與備援碼）。 */
+  twoFactor?: TwoFactorStore;
   log?: (event: Record<string, unknown>) => void;
 };
 
@@ -228,6 +240,28 @@ export function createHostHandler(deps: HostDependencies) {
       })
     : undefined;
 
+  // 密碼已通過、等待第二步驟的狀態放在短效的簽章 Cookie，不建立 session。
+  const pendingLogins = new PendingLoginAuthority();
+
+  function pendingCookieName(request: Request) {
+    return isSecure(request) ? "__Host-allset_2fa" : "allset_2fa";
+  }
+
+  function pendingCookie(
+    request: Request,
+    token: string,
+    maxAgeSeconds: number,
+  ) {
+    return [
+      `${pendingCookieName(request)}=${token}`,
+      "Path=/",
+      "HttpOnly",
+      "SameSite=Lax",
+      `Max-Age=${maxAgeSeconds}`,
+      ...(isSecure(request) ? ["Secure"] : []),
+    ].join("; ");
+  }
+
   // ---- /onprem/* -----------------------------------------------------------
 
   async function handleSetup(request: Request) {
@@ -326,6 +360,16 @@ export function createHostHandler(deps: HostDependencies) {
       deps.log?.({ event: "onprem_login_failed" });
       return fail("帳號或密碼不正確。", 401);
     }
+    if (deps.twoFactor?.isEnabled(user.id)) {
+      // 還沒完成登入：不建立 session，也先不清除失敗計數。
+      return redirect("/onprem/login/2fa", {
+        "Set-Cookie": pendingCookie(
+          request,
+          pendingLogins.issue({ userId: user.id, next }),
+          PENDING_LOGIN_TTL_SECONDS,
+        ),
+      });
+    }
     for (const subject of subjects) deps.auth.clearLoginFailures(subject);
     const token = deps.auth.createSession(
       user.id,
@@ -335,6 +379,158 @@ export function createHostHandler(deps: HostDependencies) {
     return redirect(next, {
       "Set-Cookie": sessionCookie(request, token, deps.sessionTtlMs),
     });
+  }
+
+  async function handleLoginSecondStep(request: Request, info: RequestInfo) {
+    const pending = pendingLogins.read(
+      parseCookies(request.headers.get("Cookie")).get(
+        pendingCookieName(request),
+      ),
+    );
+    const user = pending ? deps.auth.findUserById(pending.userId) : undefined;
+    if (!pending || !user || !deps.twoFactor) return redirect("/onprem/login");
+    if (request.method === "GET") return html(twoFactorLoginPage({}));
+    if (request.method !== "POST") return apiError(405, "INVALID_REQUEST", "");
+    if (!isSameOrigin(request))
+      return html(messagePage("無法登入", "請求來源不正確。"), 403);
+    const form = await readForm(request);
+    if (!form) return html(messagePage("無法登入", "表單格式不正確。"), 400);
+
+    const subjects = [
+      `user:${user.username.toLowerCase()}`,
+      `addr:${clientAddress(request, info)}`,
+    ];
+    const locked = Math.max(
+      ...subjects.map((subject) => deps.auth.lockedForSeconds(subject)),
+    );
+    if (locked > 0)
+      return html(
+        twoFactorLoginPage({
+          error: `驗證失敗次數過多，請在 ${Math.ceil(locked / 60)} 分鐘後再試。`,
+        }),
+        429,
+      );
+    const method = deps.twoFactor.verify(user.id, form.get("code") ?? "");
+    if (!method) {
+      for (const subject of subjects) deps.auth.recordLoginFailure(subject);
+      deps.log?.({ event: "onprem_two_factor_failed" });
+      return html(
+        twoFactorLoginPage({ error: "驗證碼不正確，或已經使用過。" }),
+        401,
+      );
+    }
+    for (const subject of subjects) deps.auth.clearLoginFailures(subject);
+    if (method === "backup")
+      deps.log?.({
+        event: "onprem_backup_code_used",
+        remaining: deps.twoFactor.remainingBackupCodes(user.id),
+      });
+    const token = deps.auth.createSession(
+      user.id,
+      deps.sessionTtlMs,
+      request.headers.get("User-Agent") ?? undefined,
+    );
+    const headers = new Headers({
+      Location: safeNextPath(pending.next),
+      "Cache-Control": "no-store",
+    });
+    headers.append(
+      "Set-Cookie",
+      sessionCookie(request, token, deps.sessionTtlMs),
+    );
+    headers.append("Set-Cookie", pendingCookie(request, "", 0));
+    return new Response(null, { status: 303, headers });
+  }
+
+  async function handleTwoFactorSettings(
+    request: Request,
+    pathname: string,
+    user: User,
+  ) {
+    const store = deps.twoFactor;
+    if (!store) return apiError(404, "NOT_FOUND", "Not found.");
+    const render = (
+      extra: {
+        error?: string;
+        notice?: string;
+        newBackupCodes?: string[];
+      } = {},
+      status = 200,
+    ) => {
+      const secret = store.pendingSecret(user.id);
+      return html(
+        twoFactorSettingsPage({
+          username: user.username,
+          enabled: store.isEnabled(user.id),
+          pending: secret
+            ? {
+                secret,
+                uri: otpauthUri({
+                  secret,
+                  account: user.username,
+                  issuer: "ALL SET",
+                }),
+              }
+            : undefined,
+          remainingBackupCodes: store.remainingBackupCodes(user.id),
+          ...extra,
+        }),
+        status,
+      );
+    };
+    if (request.method === "GET" && pathname === "/onprem/account/2fa")
+      return render();
+    if (request.method !== "POST") return apiError(405, "INVALID_REQUEST", "");
+    if (!isSameOrigin(request))
+      return render({ error: "請求來源不正確。" }, 403);
+    const form = await readForm(request);
+    if (!form) return render({ error: "表單格式不正確。" }, 400);
+    const passwordOk = () =>
+      deps.auth.checkPassword(user.username, form.get("password") ?? "") !==
+      undefined;
+
+    if (pathname === "/onprem/account/2fa/begin") {
+      if (store.isEnabled(user.id))
+        return render({ error: "雙重驗證已經啟用。" }, 400);
+      if (!passwordOk()) return render({ error: "密碼不正確。" }, 403);
+      store.beginEnrollment(user.id);
+      return render();
+    }
+    if (pathname === "/onprem/account/2fa/cancel") {
+      if (!store.isEnabled(user.id)) store.disable(user.id);
+      return render({ notice: "已取消設定。" });
+    }
+    if (pathname === "/onprem/account/2fa/confirm") {
+      const codes = store.confirmEnrollment(user.id, form.get("code") ?? "");
+      if (!codes)
+        return render(
+          { error: "驗證碼不正確。請確認手機時間正確後再試一次。" },
+          400,
+        );
+      deps.log?.({ event: "onprem_two_factor_enabled" });
+      return render({
+        notice: "雙重驗證已啟用。",
+        newBackupCodes: codes,
+      });
+    }
+    if (
+      pathname === "/onprem/account/2fa/backup-codes" ||
+      pathname === "/onprem/account/2fa/disable"
+    ) {
+      if (!store.isEnabled(user.id))
+        return render({ error: "雙重驗證尚未啟用。" }, 400);
+      if (!passwordOk()) return render({ error: "密碼不正確。" }, 403);
+      if (!store.verify(user.id, form.get("code") ?? ""))
+        return render({ error: "驗證碼不正確，或已經使用過。" }, 403);
+      if (pathname.endsWith("/disable")) {
+        store.disable(user.id);
+        deps.log?.({ event: "onprem_two_factor_disabled" });
+        return render({ notice: "雙重驗證已停用。" });
+      }
+      const codes = store.regenerateBackupCodes(user.id);
+      return render({ notice: "已產生新的備援碼。", newBackupCodes: codes });
+    }
+    return apiError(404, "NOT_FOUND", "Not found.");
   }
 
   function handleLogout(request: Request) {
@@ -354,6 +550,8 @@ export function createHostHandler(deps: HostDependencies) {
       return redirect(
         `/onprem/login?next=${encodeURIComponent("/onprem/account")}`,
       );
+    if (pathname.startsWith("/onprem/account/2fa"))
+      return handleTwoFactorSettings(request, pathname, user);
     const url = new URL(request.url);
     const mcpUrl = `${deps.publicUrl?.origin ?? url.origin}/mcp`;
     const render = (
@@ -365,6 +563,7 @@ export function createHostHandler(deps: HostDependencies) {
           username: user.username,
           tokens: deps.auth.listApiTokens(user.id),
           grants: deps.oauth?.listGrants(user.id) ?? [],
+          twoFactorEnabled: deps.twoFactor?.isEnabled(user.id) ?? false,
           mcpUrl,
           mcpEnabled: deps.mcpEnabled,
           ...extra,
@@ -558,6 +757,8 @@ export function createHostHandler(deps: HostDependencies) {
 
     if (pathname === "/onprem/setup") return handleSetup(request);
     if (pathname === "/onprem/login") return handleLogin(request, info);
+    if (pathname === "/onprem/login/2fa")
+      return handleLoginSecondStep(request, info);
     if (pathname === "/onprem/logout" || pathname === "/cdn-cgi/access/logout")
       return handleLogout(request);
     if (
