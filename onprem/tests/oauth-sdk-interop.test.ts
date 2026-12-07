@@ -18,7 +18,9 @@ import {
 } from "./helpers/runtime";
 
 type Started = Awaited<ReturnType<typeof startTestRuntime>>;
-type Provider = OAuthClientProvider & {
+/** 測試用的憑證儲存；`client` 是交給 SDK 的 OAuthClientProvider。 */
+type Provider = {
+  client: OAuthClientProvider;
   authorizationUrl?: URL;
   stored: {
     client?: Record<string, unknown>;
@@ -32,8 +34,8 @@ const REDIRECT = "http://127.0.0.1:53682/callback";
 /** SDK 要求應用程式提供的憑證儲存；這裡放在記憶體。 */
 function memoryProvider(scope?: string): Provider {
   const stored: Provider["stored"] = {};
-  const provider: Provider = {
-    stored,
+  const provider: Provider = { stored, client: undefined as never };
+  provider.client = {
     get redirectUrl() {
       return REDIRECT;
     },
@@ -95,7 +97,7 @@ describe("MCP OAuth：官方 SDK 用戶端互通", () => {
 
   const transportFor = (provider: Provider) =>
     new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
-      authProvider: provider,
+      authProvider: provider.client,
       fetch: sdkFetch,
     });
 
