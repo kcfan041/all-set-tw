@@ -26,6 +26,7 @@
 | 5      | 上游唯一的修改：`accessMiddleware` 的 `ONPREM_AUTH` seam                                                            | `0496752`        |
 | 3–5、7 | `onprem/`：D1 相容層、migration、Queue、排程器、瀏覽器、AI、Durable Object、靜態檔、身分驗證、金鑰、備份、CLI、測試 | `54bf218`        |
 | 8      | Dockerfile、compose、seccomp 設定、啟動時瀏覽器自我檢測、正常關機標記                                               | `1e609e5`        |
+| 9      | 啟動時確認金鑰與既有資料相符                                                                                        | `799fc62`        |
 | 10     | 文件                                                                                                                | `173c3e6` 及之後 |
 
 ## 關鍵技術決策（都已有依據，不需重新討論）
@@ -105,12 +106,16 @@
 
 ## 開發環境的殘留物（在本機，不在 repository）
 
-驗證過程在開發機上建立了以下 Docker 資源，可以安全刪除：
+驗證用的 Compose project（`all-set-verify`、`all-set-clean`）與它們的 volume 已在驗證結束後移除；
+裡面只有虛構的測試資料。開發機上可能還留著：
 
-- 映像檔：`all-set-tw-onprem:local`、`all-set-tw-onprem:arm64-verify`、`allset-build:verify`
-- Compose project：`all-set-verify`、`all-set-clean`（各含兩個 volume，只有虛構的測試資料）
+- 映像檔 `all-set-tw-onprem:local`：最終版本，刻意保留，`docker compose up -d` 可以直接使用。
+- 映像檔 `all-set-tw-onprem:arm64-verify`、`allset-build:verify`：驗證用，可以刪除。
 - 三個卡在 `Created` 狀態的容器（`kind_hertz`、`allset-t2`、`allset-t4`）：
   起因是 Docker Desktop 對 `H:` 的 bind mount 卡住，與本專案無關；重新啟動 Docker Desktop 後即可 `docker rm`。
+
+正式環境的 project 名稱是 `all-set`（volume `all-set_allset-data`、`all-set_allset-secrets`），
+開發過程沒有建立過它。
 
 ## 下一步
 
