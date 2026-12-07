@@ -1,0 +1,241 @@
+# 安全性分析
+
+這份文件說明地端版在拿掉 Cloudflare 之後，如何保護金融資料與銀行憑證，以及哪些風險仍然存在。
+
+## 威脅模型
+
+保護對象：銀行帳號密碼與 session、交易與資產資料、加密金鑰。
+
+預設的部署情境：個人電腦或家用伺服器，服務只綁定本機 loopback。考慮的對手：
+
+| 對手                                                | 能力                                                      | 主要防線                                               |
+| --------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------ |
+| 惡意網站（使用者用同一台電腦瀏覽）                  | 讓瀏覽器對 `localhost:8787` 發請求（CSRF、DNS rebinding） | Host 檢查、同源檢查、`SameSite` cookie、必須登入       |
+| 區域網路上的其他裝置                                | 嘗試連線到服務                                            | 預設只綁 127.0.0.1；開放後仍須登入                     |
+| 拿到資料庫備份的人                                  | 讀取 `app.sqlite`                                         | 憑證以金鑰加密，金鑰不在備份內                         |
+| 被入侵的銀行頁面或惡意內容                          | 在 Chromium 分頁內執行程式碼                              | Chromium sandbox、非 root、無 capability、唯讀檔案系統 |
+| 連上 MCP 的 AI 助理（含被 prompt injection 影響的） | 呼叫 MCP 工具                                             | token 預設唯讀、權限分級、憑證永不回傳                 |
+| 閱讀日誌的人或工具                                  | 看到日誌內容                                              | 上游不記錄憑證；輸出前再做遮蔽                         |
+
+不在範圍內：已取得主機 root 權限或可以讀取 secrets volume 的人。到了那一步，任何自架軟體都無法保護資料。
+
+## 移除 Cloudflare Access 之後
+
+Cloudflare 上，Access 在 Worker 之前擋下所有未登入的請求。地端由主機層（`onprem/src/http/host.ts`）
+負責同一件事，原則是**預設拒絕**。
+
+### 檢查過的端點
+
+上游的路由分三類，全部在驗證之後：
+
+| 路徑             | 上游的保護                | 地端                                                               |
+| ---------------- | ------------------------- | ------------------------------------------------------------------ |
+| `/api/*`         | `accessMiddleware`        | 主機層驗證 + 上游 `accessMiddleware`（改用 `ONPREM_AUTH`）再驗一次 |
+| `/mcp`           | `accessMiddleware`        | 同上；另外只接受 Bearer token 或已登入的 session                   |
+| 其餘（靜態資源） | Access 在 Worker 之前擋下 | 主機層驗證。上游程式碼本身對靜態資源沒有檢查，所以這一層是必要的   |
+
+例外（不需登入，且不含任何使用者資料）：`/onprem/health`、`/onprem/login`、`/onprem/setup`
+（只在尚無管理員時）、PWA manifest 與圖示。
+
+測試：`onprem/tests/host.test.ts`「未登入無法存取任何 API、MCP 或前端檔案」。
+
+### 兩層驗證
+
+主機層通過後，會把請求上的 `Cf-Access-Jwt-Assertion` 換成自己簽發的短效憑證
+（HMAC-SHA256，金鑰每次啟動隨機產生、只在記憶體，有效 10 分鐘）。上游的 `accessMiddleware`
+再用 `env.ONPREM_AUTH` 驗一次。這樣做的原因：
+
+- 即使主機層的路由判斷有疏漏，沒有有效憑證的請求仍然進不了 `/api`。
+- MCP 工具在 Worker 內部呼叫 `/api` 時只轉送這個標頭；token 的權限限制因此也套用在內部呼叫上。
+- 用戶端送來的同名標頭一律先移除，無法偽造（測試：「用戶端無法偽造主機層的內部憑證」）。
+
+`LOCAL_DEV_MODE`（上游給本機開發用的略過登入開關）在地端**不使用**，也不建議設定。
+
+### 帳號與 session
+
+- 首次設定需要**設定權杖**：寫在容器日誌與 secrets volume，只有能讀到這兩處的人可以建立管理員。
+  避免服務被誤開到區域網路時，由第一個連進來的人搶先建立帳號。建立後權杖立即失效。
+- 密碼：scrypt（N=32768, r=8, p=1），每個密碼獨立的 salt。最少 12 個字元。
+- 登入失敗：同一帳號或同一來源位址 15 分鐘內失敗 5 次即鎖定 15 分鐘，紀錄存在資料庫，重啟不會清除。
+- Session：256 位元隨機值，資料庫只存 SHA-256。Cookie 為 `HttpOnly`、`SameSite=Lax`；
+  HTTPS 下加上 `Secure` 與 `__Host-` 前綴。預設 14 天到期。變更密碼會登出所有瀏覽器。
+- 沒有「預設帳號密碼」。
+
+### CSRF 與 DNS rebinding
+
+- 以 cookie 驗證的寫入請求（非 GET／HEAD／OPTIONS）必須帶有與 `Host` 相同的 `Origin`（或 `Referer`）。
+  兩者都沒有的請求不放行。
+- 只回應允許的 `Host`：預設 `localhost`、`127.0.0.1`、`[::1]`。其他主機名稱要明確加入
+  `ALLSET_ALLOWED_HOSTS` 或 `ALLSET_PUBLIC_URL`。這擋下 DNS rebinding（惡意網站把自己的網域解析到 127.0.0.1）。
+- 以 Bearer token 驗證的請求不需要同源檢查：瀏覽器不會自動附上它。
+
+### 其他網頁安全項目
+
+| 風險              | 處理                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| XSS               | 前端為 Svelte（預設跳脫）。地端新增的頁面不含 JavaScript，動態內容全部跳脫，並有 `default-src 'none'` 的 CSP |
+| SQL injection     | 上游一律使用參數化查詢與 Drizzle；地端新增的 SQL 也全部參數化                                                |
+| SSRF              | 上游的出口代發物件有目的地允許清單。AI 與代理的網址只能由環境變數設定，不接受來自請求的值                    |
+| Session hijacking | `HttpOnly` cookie、HTTPS 下 `Secure`、資料庫只存雜湊                                                         |
+| Open redirect     | 登入後的 `next` 只接受站內相對路徑                                                                           |
+| Clickjacking      | `X-Frame-Options: DENY`                                                                                      |
+| 快取洩漏          | `/api` 與 `/mcp` 回應 `Cache-Control: no-store`                                                              |
+| 路徑穿越          | 靜態檔伺服器拒絕離開網站目錄的路徑（有測試）                                                                 |
+
+## 憑證與金鑰
+
+### 加密方式（沿用上游，未修改）
+
+銀行連線設定以 AES-256-GCM 加密後存入 `connector_settings.encrypted_config`
+（`apps/worker/src/platform/crypto.ts`）。金鑰由 `CONFIG_ENCRYPTION_KEY` 的 SHA-256 導出，每次加密使用隨機 IV。
+地端沒有設計任何新的加密方式；金鑰格式與上游相容，因此可以沿用 Cloudflare 上的金鑰與資料。
+
+### 金鑰存放
+
+| 來源（優先順序）                              | 適用情境                                 |
+| --------------------------------------------- | ---------------------------------------- |
+| `CONFIG_ENCRYPTION_KEY_FILE`（Docker secret） | 想自行管理金鑰                           |
+| `CONFIG_ENCRYPTION_KEY` 環境變數              | 同上；或從 Cloudflare 搬遷               |
+| `GENERATED_CONFIG_ENCRYPTION_KEY`             | 從使用 `auto` 模式的 Cloudflare 部署搬遷 |
+| `/secrets/config-encryption-key`              | 預設：第一次啟動時以 CSPRNG 產生         |
+
+- 沒有內建的預設金鑰。每個部署的金鑰都不同（有測試）。
+- 金鑰與資料庫在**不同的 volume**。`ALLSET_DATA_DIR` 與 `ALLSET_SECRETS_DIR` 設成同一個目錄會拒絕啟動。
+- 金鑰檔權限 0600，目錄 0700，擁有者為容器內的非 root 使用者。
+- 備份不包含金鑰。
+
+### 金鑰遺失
+
+資料庫已有加密資料但找不到金鑰時，服務**拒絕啟動**並說明原因，不會自動產生新金鑰。
+
+復原方式：
+
+1. 找回原金鑰（secrets volume 的備份、密碼管理器），放回 `/secrets/config-encryption-key` 或以環境變數提供。
+2. 金鑰確定找不回來：交易、發票、資產等資料都還在（它們沒有加密），只有各家銀行的連線設定無法再使用。
+   可以明確同意改用一把新金鑰：
+
+   ```bash
+   # 只在這一次啟動帶上這個變數；確認可以登入後就把它拿掉
+   ALLSET_ACCEPT_NEW_ENCRYPTION_KEY=true docker compose up -d
+   ```
+
+   啟動後到「設定」把每一個資料來源**解除連結**（保留資料），再重新輸入帳密。
+   在那之前，這些來源的同步會因為無法解密而失敗；其餘功能正常。
+   這個流程本身已有測試涵蓋（預設拒絕、明確同意後才產生新金鑰），但「以新金鑰解除連結再重新連線」
+   的完整操作尚未以真實資料演練。
+
+### 金鑰備份建議
+
+第一次啟動後，把金鑰另外存一份到密碼管理器：
+
+```bash
+docker compose exec allset cat /secrets/config-encryption-key
+```
+
+金鑰與資料庫備份請分開存放。兩者放在一起，加密就失去意義。
+
+## 瀏覽器隔離
+
+Chromium 會載入銀行網站的內容，是整個系統中攻擊面最大的元件。
+
+- **Chromium sandbox 保持啟用**（不使用 `--no-sandbox`）。sandbox 需要建立 user namespace，
+  Docker 預設的 seccomp 設定不允許，所以 `compose.yaml` 套用 `onprem/docker/seccomp-chromium.json`：
+  Docker 官方預設設定，額外放行 `clone`、`unshare`、`setns`、`chroot` 四個系統呼叫，其餘不變。
+- 容器本身：非 root（uid 1000）、`cap_drop: ALL`、`no-new-privileges`、唯讀根檔案系統。
+  已在執行中的容器確認 `CapEff = 0`、`NoNewPrivs = 1`、`Seccomp = 2`。
+- 每個 session 使用獨立的暫存設定檔，放在 tmpfs；session 結束即刪除，不寫入磁碟。
+- 關閉背景連線與遙測（元件更新、同步、當機回報、metrics）。
+- 啟動時會實際開一次瀏覽器並在日誌回報結果；`allset browser-check` 可隨時重測。
+
+**取捨：** 放行這四個系統呼叫，會讓容器內的程序可以建立 user namespace，核心的攻擊面比 Docker
+預設值稍大。相對地，它讓 Chromium 的 sandbox 得以運作——沒有 sandbox 時，一個被攻破的分頁可以直接讀取
+同一個使用者擁有的資料庫與金鑰。兩害相權，保留 sandbox 比較安全。
+
+**sandbox 無法使用的主機：** 部分發行版（例如 Ubuntu 23.10 之後）以 AppArmor 限制非特權 user namespace，
+此時 Chromium 會啟動失敗，日誌會提示。可以調整主機的 AppArmor 設定，或明確設定
+`ALLSET_BROWSER_SANDBOX=false`。後者會在每次啟動時留下警告；這是使用者明確做出的選擇，不是預設值。
+**此情境尚未在實機驗證**，見 [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md)。
+
+## AI 與 MCP
+
+### AI provider
+
+- 預設 `AI_PROVIDER=disabled`：不連線到任何模型。
+- 驗證碼辨識只傳送驗證碼圖片。
+- 交易分類會傳送交易日期、金額、幣別、摘要、交易對象與對應發票的賣方與品項。
+  這些是財務資料，所以另外受 `AI_ALLOW_FINANCIAL_DATA` 管制，預設 false。
+- 兩種呼叫都**不包含**銀行帳密、session、Cookie、OTP 或金鑰——上游根本沒有把這些交給 AI 的程式路徑，
+  地端的 binding 也只接受這兩種請求格式（有測試檢查送出的內容）。
+- AI provider 回應的錯誤內容不會被讀取或記錄（可能回顯送出的資料）。
+
+### MCP
+
+- 端點需要 Bearer token。token 在帳號頁或 CLI 建立，只顯示一次，資料庫只存雜湊。
+- 權限分三級，預設只有第一級：
+
+  | Scope              | 可以做的事                                                     |
+  | ------------------ | -------------------------------------------------------------- |
+  | `read`（一律包含） | 查詢工具、`query_api`（GET）                                   |
+  | `sync`             | 另外可觸發同步（`sync_sources`）                               |
+  | `write`            | 另外可使用 `call_api`、`record_manual_transactions` 等寫入工具 |
+
+  權限在上游的 `accessMiddleware` 層依 HTTP 方法與路徑判斷，MCP 工具內部轉呼叫 `/api` 時同樣受限。
+
+- MCP 與 API **無法讀取已儲存的憑證**：上游的設定端點只回傳是否已設定，不回傳內容（有測試）。
+  擁有 `write` 權限的 token 可以**覆寫**連線設定，這與網頁介面的能力相同。
+- **Prompt injection：** 交易摘要、發票品項、商家名稱都是外部文字，可能包含針對 AI 助理的指令。
+  地端的緩解措施是限制 token 的能力：唯讀 token 即使被誤導，也無法寫入、觸發同步或取得憑證。
+  建議日常使用唯讀 token，需要寫入時再另外建立短效 token。
+- 預設只有本機可以連到 MCP。要讓遠端的 AI 服務連線，必須由使用者自行設定反向代理與 HTTPS。
+- `ALLSET_MCP_ENABLED=false` 可完全關閉端點。
+
+## 日誌
+
+- 上游的原則是不記錄憑證與金融內容（例如瀏覽器診斷只回報主機名稱與路徑）。這部分沒有修改。
+- 地端在輸出前再做一層遮蔽（`onprem/src/logging/redact.ts`）：已知的機密值（金鑰、API key）逐字替換；
+  Bearer token、Cookie、JWT、密碼欄位、身分證字號、10 位以上的數字、Email、長十六進位字串以 pattern 遮蔽。
+- 要把日誌交給別人或 AI 工具分析前，可以再過一次：
+
+  ```bash
+  docker compose logs allset | docker compose exec -T allset allset redact > allset-redacted.log
+  ```
+
+  遮蔽是 pattern 比對，不保證涵蓋所有情況。**交出去之前請自己看過一遍。**
+
+## 備份
+
+- 備份檔（`/data/backups/`）包含全部金融資料與加密後的連線設定，權限與資料庫相同。
+- 不包含加密金鑰：只拿到備份的人無法解開銀行憑證，但可以讀取交易資料。備份檔請當作機密處理。
+- 還原前會驗證 SHA-256 與 SQLite 完整性；被竄改或損毀的備份會被拒絕。
+
+## 更新
+
+- 映像檔由本機原始碼建置，不會在啟動時抓取任何程式碼。基底映像檔以 digest 固定，npm 相依以 lockfile 固定。
+- 上游的 `sync-upstream` GitHub workflow 與 Workers Builds 自動更新機制**與地端無關**：
+  它們只影響 Cloudflare 部署。地端的版本就是你建置時 checkout 的那個 commit。
+- 更新流程（先在 `on-premises` 分支合併並跑過測試，再重建）見 [UPSTREAM_SYNC.md](UPSTREAM_SYNC.md)。
+- 安裝 `onprem/` 的相依時使用 `--ignore-scripts`，不執行第三方套件的安裝腳本。
+
+## 相依套件
+
+`npm audit`（2026-12-07，上游 lockfile）回報 19 個弱點（5 moderate、14 high），全部來自上游既有的相依樹，
+多數是開發工具。地端新增的執行期相依只有 `better-sqlite3` 與 `@hono/node-server`。
+這份清單沒有逐一分析可利用性，列為待辦。
+
+## 開發與正式環境隔離
+
+- `compose.yaml`（project `all-set`）與 `compose.dev.yaml`（project `all-set-dev`）使用不同的
+  volume、port 與映像檔 tag，金鑰各自產生。
+- 開發與自動化測試只使用虛構資料與 mock；測試以暫存目錄建立資料庫與金鑰，結束即刪除。
+- 本專案的開發過程沒有使用任何真實的銀行帳密、Cloudflare 帳號或正式環境金鑰。
+
+## 已知的安全限制
+
+| 項目                   | 說明                                                                                |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| 沒有多因素驗證         | 地端登入只有帳號密碼。對外開放時建議在前面加一層（VPN、反向代理的驗證、OIDC proxy） |
+| 沒有 OIDC              | 單一管理員帳號模型；尚未整合外部身分提供者                                          |
+| 資料庫本身未加密       | 只有連線設定加密，交易資料是明文 SQLite。需要時請使用磁碟加密                       |
+| 沒有內建 TLS           | 預設只走 loopback。對外請使用反向代理提供 HTTPS                                     |
+| 單一程序               | 連接器、瀏覽器控制與 HTTP 伺服器在同一個程序內，沒有進一步的程序隔離                |
+| 相依套件弱點未逐一評估 | 見上                                                                                |
