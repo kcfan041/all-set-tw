@@ -28,6 +28,12 @@ export interface Env {
   LOCAL_DEV_MODE?: string | boolean;
   CTBC_API_RELAY_URL?: string;
   CTBC_API_RELAY_TOKEN?: string;
+  /** 地端部署由主機層提供的身分驗證；有值時取代 Cloudflare Access JWT 驗證。 */
+  ONPREM_AUTH?: {
+    verify(
+      request: Request,
+    ): Promise<{ ok: true; email?: string } | { ok: false; message: string }>;
+  };
 }
 
 export type Variables = {

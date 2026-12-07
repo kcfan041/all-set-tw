@@ -36,8 +36,14 @@ export const accessMiddleware = honoFactory.createMiddleware(
       return;
     }
 
-    requireAccessSecrets(c.env);
-    const identity = await verifyAccessIdentity(c.req.raw, c.env);
+    let identity: Awaited<ReturnType<typeof verifyAccessIdentity>>;
+    if (c.env.ONPREM_AUTH) {
+      // 地端部署沒有 Cloudflare Access，由主機層注入的驗證器把關。
+      identity = await c.env.ONPREM_AUTH.verify(c.req.raw);
+    } else {
+      requireAccessSecrets(c.env);
+      identity = await verifyAccessIdentity(c.req.raw, c.env);
+    }
     if (!identity.ok) {
       return c.json(
         {
