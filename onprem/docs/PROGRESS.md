@@ -37,6 +37,7 @@
 | 後續   | 相依套件弱點判讀；地端 CI workflow（原生 Ubuntu 24.04 上通過）                                                      | `13e436a`        |
 | 後續   | MCP 的內建 OAuth 2.1 授權伺服器；遠端 MCP 預設關閉（[ADR 0002](adr/0002-builtin-oauth-for-mcp.md)）                 | `eea1659`        |
 | 後續   | 登入雙重驗證：TOTP 與備援碼（[ADR 0003](adr/0003-totp-two-factor-login.md)）                                        | `a4e3ad6`        |
+| 後續   | 以官方 MCP SDK 用戶端做 OAuth 互通測試；補上 `insufficient_scope` 權限升級（ADR 0002 增補）                         | 本次提交         |
 
 ## 關鍵技術決策（都已有依據，不需重新討論）
 
@@ -68,12 +69,14 @@
 | 資料庫檔案權限為 0644                                                   | 檢查容器內的檔案                           | 啟動時 `umask(077)`                                   |
 | 金鑰與資料不符時仍會啟動，直到同步才失敗                                | 在 Docker 內演練 D1 匯入流程               | 啟動時確認金鑰至少能解開一筆既有設定，否則拒絕啟動    |
 
+| 照規範實作的 MCP 用戶端永遠拿不到「同步／寫入」：401 只提示 `read`，缺少 scope 時又只回工具錯誤文字（HTTP 200），用戶端沒有機會要求更多權限 | 以官方 MCP SDK 的用戶端做互通測試 | OAuth 的 MCP 請求缺少 scope 時回 `403 insufficient_scope` 並指出需要的 scope；API token 的行為不變 |
+
 ## 測試結果摘要
 
 詳見 [TEST_REPORT.md](TEST_REPORT.md)。
 
 - 上游後端測試跑在地端 D1 相容層：101 個檔案、1166 個測試，全數通過。
-- 地端測試：9 個檔案、105 個測試，全數通過（含真實 Chromium、端到端同步管線（銀行端為 mock）、MCP OAuth 與雙重驗證）。
+- 地端測試：10 個檔案、109 個測試，全數通過（含真實 Chromium、端到端同步管線（銀行端為 mock）、MCP OAuth、官方 MCP SDK 用戶端互通與雙重驗證）。
 - 上游的 format／lint／typecheck／後端測試／前端單元測試／建置在 `on-premises` 分支上的結果與 baseline 相同。
 - Docker：乾淨建置、啟動、重啟與重建後資料保留、備份還原、優雅關機、非 root 與 sandbox，皆實際驗證。
 - GitHub Actions（原生 Ubuntu 24.04）：地端測試與 Docker 映像檔檢查通過；上游自己的 CI 在同一個 commit 上也通過。

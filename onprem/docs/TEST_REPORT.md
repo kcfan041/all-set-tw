@@ -83,22 +83,23 @@ CI 與 `scripts/` 沒有修改。
 
 ## 4. 地端測試（`onprem/tests`）
 
-| 測試檔                    | 測試數  | 涵蓋                                                                                                                                                                         |
-| ------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `d1.test.ts`              | 10      | 結果格式、`RETURNING`、`?NNN`、型別規則、batch 的交易性、外鍵、migration 套用／重複執行／失敗 rollback／重開後資料仍在                                                       |
-| `queue-scheduler.test.ts` | 11      | 依序處理、延遲、重試與 attempts、dead letter、**程序被終止後重新投遞**、關機釋放、排程對齊、執行紀錄、不重疊、中斷標記                                                       |
-| `host.test.ts`            | 19      | 首次設定、登入與鎖定、登出、變更密碼、未登入全部拒絕、偽造內部憑證、CSRF、Host 檢查、安全標頭、token 權限、過期與撤銷、MCP 查詢與寫入限制、憑證不外洩、部署選項              |
-| `ai.test.ts`              | 9       | 停用模式、驗證碼請求轉接、財務資料管制、分類結果轉換、錯誤分類、設定                                                                                                         |
-| `platform.test.ts`        | 14      | 金鑰產生／相容／遺失時拒絕／明確同意才換新／與資料不符時拒絕啟動、VAPID、備份驗證與還原、竄改偵測、自動備份清除、日誌遮蔽、Durable Object、靜態檔路徑穿越                    |
-| `pipeline.test.ts`        | 3       | 端到端：HTTP → Queue → Worker → 資料庫（mock 銀行）；失敗時的狀態與日誌；排程 tick                                                                                           |
-| `browser.test.ts`         | 5       | 真實 Chromium：以上游的函式取得 session、操作頁面、Cookie、截圖；中斷後以 sessionId 接回；容量上限；閒置逾時；取消時關閉                                                     |
-| `oauth.test.ts`           | 18      | MCP OAuth 2.1：探索、動態註冊、PKCE、唯讀預設與 scope、token 只能用在 /mcp、授權碼與 refresh token 的重複使用偵測、到期、撤銷、機密型用戶端、redirect URI 規則、遠端存取閘門 |
-| `two-factor.test.ts`      | 16      | RFC 6238／4648 測試向量、密鑰加密、啟用與確認、登入第二步驟、防重放、備援碼、鎖定、停用、與 OAuth 同意頁的關係、救援                                                         |
-| 合計                      | **105** |                                                                                                                                                                              |
+| 測試檔                      | 測試數  | 涵蓋                                                                                                                                                                         |
+| --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `d1.test.ts`                | 10      | 結果格式、`RETURNING`、`?NNN`、型別規則、batch 的交易性、外鍵、migration 套用／重複執行／失敗 rollback／重開後資料仍在                                                       |
+| `queue-scheduler.test.ts`   | 11      | 依序處理、延遲、重試與 attempts、dead letter、**程序被終止後重新投遞**、關機釋放、排程對齊、執行紀錄、不重疊、中斷標記                                                       |
+| `host.test.ts`              | 19      | 首次設定、登入與鎖定、登出、變更密碼、未登入全部拒絕、偽造內部憑證、CSRF、Host 檢查、安全標頭、token 權限、過期與撤銷、MCP 查詢與寫入限制、憑證不外洩、部署選項              |
+| `ai.test.ts`                | 9       | 停用模式、驗證碼請求轉接、財務資料管制、分類結果轉換、錯誤分類、設定                                                                                                         |
+| `platform.test.ts`          | 14      | 金鑰產生／相容／遺失時拒絕／明確同意才換新／與資料不符時拒絕啟動、VAPID、備份驗證與還原、竄改偵測、自動備份清除、日誌遮蔽、Durable Object、靜態檔路徑穿越                    |
+| `pipeline.test.ts`          | 3       | 端到端：HTTP → Queue → Worker → 資料庫（mock 銀行）；失敗時的狀態與日誌；排程 tick                                                                                           |
+| `browser.test.ts`           | 5       | 真實 Chromium：以上游的函式取得 session、操作頁面、Cookie、截圖；中斷後以 sessionId 接回；容量上限；閒置逾時；取消時關閉                                                     |
+| `oauth.test.ts`             | 18      | MCP OAuth 2.1：探索、動態註冊、PKCE、唯讀預設與 scope、token 只能用在 /mcp、授權碼與 refresh token 的重複使用偵測、到期、撤銷、機密型用戶端、redirect URI 規則、遠端存取閘門 |
+| `two-factor.test.ts`        | 16      | RFC 6238／4648 測試向量、密鑰加密、啟用與確認、登入第二步驟、防重放、備援碼、鎖定、停用、與 OAuth 同意頁的關係、救援                                                         |
+| `oauth-sdk-interop.test.ts` | 4       | 官方 MCP SDK 用戶端（`@modelcontextprotocol/client` 2.4.0）：由 SDK 自行探索、註冊、PKCE、呼叫工具；到期後自動 refresh；`insufficient_scope` 權限升級；撤銷後回到重新授權    |
+| 合計                        | **109** |                                                                                                                                                                              |
 
 | 環境                                                                 | 結果                                                               |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Windows、Node 24.4.1、本機 Chrome／Edge                              | 9 個檔案、105 個測試全數通過（`a4e3ad6`）                          |
+| Windows、Node 24.4.1、本機 Chrome／Edge                              | 10 個檔案、109 個測試全數通過（`7951e74`）                         |
 | Linux 容器、Node 24.23.0、Chromium 156（sandbox 啟用、非 root）      | 7 個檔案、71 個測試全數通過（`799fc62`，OAuth 與雙重驗證加入之前） |
 | GitHub Actions、Ubuntu 24.04、Node 24、Google Chrome（sandbox 啟用） | 9 個檔案、105 個測試全數通過（`8f696ef`）                          |
 
@@ -209,7 +210,11 @@ Chromium sandbox 可以啟動。
 
 這一輪的最新 CI（run 47759244975，`8f696ef`）兩個 job 都通過。
 
-**沒有做的**：以真實的 MCP 用戶端走 OAuth（只有模擬用戶端與手動操作的瀏覽器）；以實體手機的驗證器 App 掃描 QR code。
+**之後補上的**：以官方 MCP TypeScript SDK 的用戶端走完整個 OAuth 流程（`oauth-sdk-interop.test.ts`）。
+這個測試發現了一個實際的缺口——照規範實作的用戶端沒有途徑取得「同步／寫入」權限——已修正（見 ADR 0002「權限升級」）。
+
+**沒有做的**：以實際的 AI 產品（Claude、ChatGPT、Cursor 等）連線。SDK 互通測試涵蓋協定層，
+但不包含各產品自己的行為（例如是否支援權限升級、redirect URI 的形式、是否改用 CIMD）；以實體手機的驗證器 App 掃描 QR code。
 
 ## 6. ARM64
 

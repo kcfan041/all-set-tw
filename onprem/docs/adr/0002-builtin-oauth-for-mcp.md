@@ -51,6 +51,15 @@ Bearer token（在帳號頁手動建立後貼到用戶端），因此只接受 O
 在同意頁預設不勾選。權限的實際執行點不變：仍是上游 `accessMiddleware` 經 `ONPREM_AUTH` 依 HTTP 方法與路徑判斷，
 所以 MCP 工具在 Worker 內部轉呼叫 `/api` 時同樣受限。
 
+**權限升級（step-up）。** `/mcp` 回 401 時只提示 `scope="read"`，所以照規範實作的用戶端第一次只會要求唯讀。
+當 OAuth token 呼叫的工具因為缺少 scope 被拒絕時，主機層回 `403`，
+`WWW-Authenticate: Bearer error="insufficient_scope", scope="<現有的 + 需要的>"`；
+支援的用戶端會帶使用者回到同意頁，新增的權限仍然是未勾選、要使用者自己勾。
+實作上，拒絕發生在 Worker 內部（MCP 工具轉呼叫 `/api`），上游只會把它包成工具的錯誤文字；
+主機層在內部憑證裡帶一個這次請求的識別碼，驗證器拒絕時據此回報，主機層再把整個回應換成 403。
+沒有修改上游。手動建立的 API token 沒有授權伺服器可以升級，維持原本的行為（工具回報錯誤）。
+代價：OAuth 的 MCP POST 回應要等工具執行完才送出（上游的 MCP 是無狀態的，本來就不串流）。
+
 **憑證不外洩。** 這一點不是靠 OAuth 保證的，而是上游 API 本身不回傳已儲存的憑證；OAuth 只決定「誰可以呼叫哪些端點」。
 測試同時驗證兩件事：OAuth token 取不到憑證，而且無法用在 `/api`。
 
@@ -87,6 +96,9 @@ loopback 的主機名稱。即使使用者已經為了網頁介面設定反向�
 ## 驗證狀態
 
 - `onprem/tests/oauth.test.ts`：18 個測試，以模擬的用戶端走完整個流程與各種拒絕情境。
+- `onprem/tests/oauth-sdk-interop.test.ts`：4 個測試，用戶端是官方 MCP TypeScript SDK（`@modelcontextprotocol/client` 2.4.0，
+  只作為測試相依）。由 SDK 自己決定打哪些端點與送哪些參數；涵蓋探索、動態註冊、PKCE、自動 refresh、
+  權限升級、撤銷後重新授權。上面的「權限升級」就是這個測試發現缺口後補上的。
 - 真實瀏覽器（Docker 內的服務）：登入 → 同意頁 → 重新導向到 loopback 的 redirect URI，確認 CSP 沒有擋下。
-- **尚未驗證**：與任何真實的 MCP 用戶端（Claude、ChatGPT、Cursor 等）實際連線。各家對規範的實作細節不一，
+- **尚未驗證**：與實際的 AI 產品（Claude、ChatGPT、Cursor 等）連線。SDK 互通只涵蓋協定層。各家對規範的實作細節不一，
   這需要使用者以自己的用戶端測試；列在人工驗收清單。
