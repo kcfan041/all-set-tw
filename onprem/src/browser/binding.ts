@@ -40,6 +40,24 @@ const DEFAULT_MAX_SESSION_MS = 30 * 60_000;
 const DEFAULT_LAUNCH_TIMEOUT_MS = 30_000;
 const HISTORY_LIMIT = 50;
 
+/** Chromium 自己的背景服務（更新、時間校正、帳號、安全瀏覽清單等）使用的主機。 */
+export const BACKGROUND_SERVICE_HOSTS = [
+  "accounts.google.com",
+  "clients1.google.com",
+  "clients2.google.com",
+  "clients3.google.com",
+  "clients4.google.com",
+  "clients5.google.com",
+  "clients6.google.com",
+  "clientservices.googleapis.com",
+  "content-autofill.googleapis.com",
+  "optimizationguide-pa.googleapis.com",
+  "safebrowsing.googleapis.com",
+  "update.googleapis.com",
+  "*.gvt1.com",
+  "*.gvt2.com",
+] as const;
+
 type Session = {
   id: string;
   process: ChildProcess;
@@ -228,7 +246,16 @@ export class LocalBrowserBinding {
       "--disable-crash-reporter",
       "--metrics-recording-only",
       "--no-pings",
-      "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication",
+      "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,NetworkTimeServiceQuerying",
+      "--disable-extensions",
+      "--disable-default-apps",
+      "--disable-component-extensions-with-background-pages",
+      "--disable-client-side-phishing-detection",
+      "--no-service-autorun",
+      // 上面的參數仍擋不住全部的背景連線（以封包擷取確認過：時間校正、帳號服務、
+      // 元件更新仍會發生），所以再讓這些只供 Chromium 自己使用的主機無法解析。
+      // 清單不含 www.google.com／gstatic.com：銀行頁面的 reCAPTCHA 需要它們。
+      `--host-resolver-rules=${BACKGROUND_SERVICE_HOSTS.map((host) => `MAP ${host} ~NOTFOUND`).join(", ")}`,
       "--password-store=basic",
       "--use-mock-keychain",
       "--disable-dev-shm-usage",
@@ -410,9 +437,16 @@ export class LocalBrowserBinding {
   }
 
   /** 實際啟動一次 Chromium 再關閉；用來在啟動時及早發現 sandbox 或相依套件問題。 */
-  async selfTest(): Promise<{ ok: true } | { ok: false; error: string }> {
+  async selfTest(
+    /** 啟動後維持開啟多久再關閉；診斷（例如觀察背景連線）時使用。 */
+    holdMs = 0,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
     try {
-      const session = await this.launch(DEFAULT_KEEP_ALIVE_MS);
+      const session = await this.launch(
+        Math.max(DEFAULT_KEEP_ALIVE_MS, holdMs + 5_000),
+      );
+      if (holdMs > 0)
+        await new Promise((resolve) => setTimeout(resolve, holdMs));
       await this.close(session.id, 7, "Self test");
       return { ok: true };
     } catch (error) {

@@ -41,7 +41,7 @@ const USAGE = `ALL SET 地端管理工具
 
   status                          顯示資料庫、migration、Queue 與排程狀態
   healthcheck                     檢查服務是否正常（供容器 HEALTHCHECK 使用）
-  browser-check                   實際啟動一次 Chromium，確認 sandbox 與相依套件正常
+  browser-check [--hold 秒]       實際啟動一次 Chromium，確認 sandbox 與相依套件正常
 
   admin create <帳號>             建立管理員（密碼由標準輸入讀取）
   admin passwd <帳號>             重設管理員密碼並登出所有瀏覽器
@@ -198,7 +198,10 @@ async function run(args: string[]) {
       proxyServer: config.browser.proxyServer,
       extraArgs: config.browser.extraArgs,
     });
-    const result = await browser.selfTest();
+    const hold = Number(option(rest, "hold") ?? "0");
+    const result = await browser.selfTest(
+      Number.isFinite(hold) && hold > 0 ? Math.min(hold, 540) * 1000 : 0,
+    );
     await browser.dispose();
     if (!result.ok) fail(`瀏覽器無法啟動：${result.error}`);
     process.stdout.write(

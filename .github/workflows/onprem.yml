@@ -1,0 +1,102 @@
+name: On-Premises
+
+# 地端（onprem/）的檢查。只在地端分支上執行，不影響上游的 CI 與 Cloudflare 部署。
+on:
+  push:
+    branches:
+      - on-premises
+      - "feature/**"
+  pull_request:
+    branches:
+      - on-premises
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onprem-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Runtime tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            onprem/package-lock.json
+
+      - name: Install upstream dependencies
+        run: npm ci
+
+      - name: Install on-prem dependencies
+        working-directory: onprem
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        working-directory: onprem
+        run: npm run typecheck
+
+      - name: On-prem tests
+        working-directory: onprem
+        run: npm test
+
+      - name: Upstream tests on the local D1 layer
+        working-directory: onprem
+        run: npm run test:upstream-d1
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate compose files
+        run: |
+          docker compose -f compose.yaml config --quiet
+          docker compose -f compose.dev.yaml config --quiet
+
+      - name: Build and start
+        env:
+          ALLSET_BUILD_COMMIT: ${{ github.sha }}
+        run: docker compose up -d --build
+
+      - name: Wait for healthy
+        run: |
+          for attempt in $(seq 1 60); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' all-set-allset-1 2>/dev/null || true)
+            if [ "$status" = "healthy" ]; then exit 0; fi
+            sleep 2
+          done
+          docker compose logs allset
+          exit 1
+
+      - name: Unauthenticated requests are rejected
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/summary)" = "503"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' http://127.0.0.1:8787/api/summary)" = "421"
+
+      - name: Container hardening
+        run: |
+          test "$(docker compose exec -T allset id -u)" = "1000"
+          docker compose exec -T allset sh -c 'grep -q "^CapEff:.0000000000000000$" /proc/1/status && grep -q "^NoNewPrivs:.1$" /proc/1/status'
+          docker compose port allset 8787 | grep -q '^127\.0\.0\.1:'
+
+      # 在原生 Linux 主機的 Docker Engine 上確認 Chromium sandbox 可以啟動。
+      - name: Sandboxed browser starts
+        run: docker compose exec -T allset allset browser-check
+
+      - name: Logs
+        if: always()
+        run: docker compose logs allset | tail -n 60
