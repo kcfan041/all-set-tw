@@ -51,28 +51,39 @@ COPY onprem/package.json onprem/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --ignore-scripts
 
 # ---------------------------------------------------------------------------
-# runtime
+# rootfs：組出執行期的檔案系統。最後一個階段會把它壓成單一層，
+# 所以這裡刪掉的東西（npm、yarn、文件）才真的不會出現在映像檔裡。
 # ---------------------------------------------------------------------------
-FROM ${NODE_IMAGE} AS runtime
+FROM ${NODE_IMAGE} AS rootfs
+
+# 中文字型。預設用文泉驛微米黑（約 5 MB，涵蓋繁體與簡體）讓銀行頁面正常排版；
+# 需要 Noto 的字形時以 --build-arg CJK_FONT_PACKAGE=fonts-noto-cjk 建置（多約 85 MB）。
+ARG CJK_FONT_PACKAGE=fonts-wqy-microhei
 
 # chromium：需要瀏覽器的銀行連接器（取代 Cloudflare Browser Rendering）。
-# fonts-noto-cjk：讓銀行頁面的中文正常排版。tini：回收 Chromium 的子程序。
+# tini：回收 Chromium 的子程序。
+# 安裝後移除用不到的檔案（這個階段最後會被壓成單一層，所以刪除是有效的）：
+#   - Chromium 以 headless 模式執行、繪圖走它內建的 SwiftShader，用不到 Mesa 的 DRI 驅動
+#     （以及只有它需要的 LLVM、Z3）、圖示佈景與 Vulkan 驗證層。
+#   - 執行期不需要套件管理工具：npm、corepack、yarn 與 Node.js 的標頭檔。
+#   - 文件與 man page；各套件的 copyright 檔保留。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates \
       chromium \
-      fonts-noto-cjk \
+      "${CJK_FONT_PACKAGE}" \
       tini \
       tzdata \
- && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
-
-ENV NODE_ENV=production \
-    HOST=0.0.0.0 \
-    PORT=8787 \
-    TZ=Asia/Taipei \
-    ALLSET_DATA_DIR=/data \
-    ALLSET_SECRETS_DIR=/secrets \
-    ALLSET_BROWSER_EXECUTABLE=/usr/bin/chromium
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /var/log/apt /var/log/dpkg.log \
+ && find /usr/share/doc -type f ! -name copyright -delete \
+ && find /usr/share/doc -type d -empty -delete \
+ && rm -rf /usr/share/man/* /usr/share/icons/* \
+      /usr/lib/*-linux-gnu/dri /usr/lib/*-linux-gnu/libLLVM* /usr/lib/*-linux-gnu/libz3* \
+      /usr/lib/chromium/libVkLayer_khronos_validation.so \
+      /usr/local/lib/node_modules /usr/local/include /usr/local/share/doc /usr/local/share/man \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
+      /usr/local/CHANGELOG.md /usr/local/README.md /root/.npm /tmp/*
 
 WORKDIR /app
 COPY --from=proddeps /app/node_modules ./node_modules
@@ -89,6 +100,22 @@ RUN printf '#!/bin/sh\nexec node /app/cli.mjs "$@"\n' > /usr/local/bin/allset \
  && chown node:node /data /secrets \
  && chmod 0700 /data /secrets
 
+# ---------------------------------------------------------------------------
+# runtime：把上面的檔案系統壓成單一層。
+# ---------------------------------------------------------------------------
+FROM scratch AS runtime
+COPY --from=rootfs / /
+
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8787 \
+    TZ=Asia/Taipei \
+    ALLSET_DATA_DIR=/data \
+    ALLSET_SECRETS_DIR=/secrets \
+    ALLSET_BROWSER_EXECUTABLE=/usr/bin/chromium
+
+WORKDIR /app
 USER node
 VOLUME ["/data", "/secrets"]
 EXPOSE 8787

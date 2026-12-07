@@ -58,6 +58,26 @@ jobs:
         working-directory: onprem
         run: npm run test:upstream-d1
 
+      - name: Build frontend and server bundle
+        run: |
+          npm run build -w @taiwan-fin-hub/web
+          npm run build --prefix onprem
+
+      # 真實瀏覽器 → 真正啟動的地端伺服器：地端專屬流程，加上上游既有的 e2e。
+      - name: Frontend e2e against the on-prem server
+        working-directory: onprem
+        env:
+          ALLSET_E2E_BROWSER_CHANNEL: chrome
+        run: npm run test:e2e
+
+      - name: Upload e2e traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: onprem-e2e-results
+          path: onprem/e2e/.results
+          retention-days: 7
+
   image:
     name: Docker image
     runs-on: ubuntu-24.04

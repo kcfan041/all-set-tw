@@ -11,6 +11,7 @@
     "build": "node build.mjs",
     "typecheck": "node ../node_modules/@typescript/native/bin/tsc -p tsconfig.json",
     "test": "node ../node_modules/vitest/vitest.mjs run",
+    "test:e2e": "node ../node_modules/@playwright/test/cli.js test",
     "test:upstream-d1": "cd ../apps/worker && node ../../node_modules/vitest/vitest.mjs run -c ../../onprem/vitest.upstream.config.ts",
     "start": "node dist/server.mjs"
   },
