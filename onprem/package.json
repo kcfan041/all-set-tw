@@ -1,0 +1,25 @@
+{
+  "name": "all-set-tw-onprem",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ALL SET 地端（On-Premises / Docker）執行環境：以 Node.js 主機提供 Cloudflare bindings 的本機實作。",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "node ../node_modules/@typescript/native/bin/tsc -p tsconfig.json",
+    "test": "node ../node_modules/vitest/vitest.mjs run",
+    "test:upstream-d1": "cd ../apps/worker && node ../../node_modules/vitest/vitest.mjs run -c ../../onprem/vitest.upstream.config.ts",
+    "start": "node dist/server.mjs"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.11",
+    "better-sqlite3": "13.2.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "^24.0.0"
+  }
+}
