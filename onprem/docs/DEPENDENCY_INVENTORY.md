@@ -76,9 +76,9 @@ Vectorize、Analytics Engine、Service Bindings、Email Workers、Rate Limiting 
 
 ## 部署與建置期的外部依賴
 
-| 項目                                            | 何時       | 說明                                             |
-| ----------------------------------------------- | ---------- | ------------------------------------------------ |
-| npm registry                                    | 建置映像檔 | 版本由兩份 lockfile 固定（根目錄與 `onprem/`）   |
-| Docker Hub（`node:24-bookworm-slim`）           | 建置映像檔 | 以 digest 固定                                   |
-| Debian 套件庫（chromium、fonts-noto-cjk、tini） | 建置映像檔 | 版本隨建置時間而定；重建即取得 Chromium 安全更新 |
-| GitHub                                          | 無         | 建置不需要 `.git`，也不抓取上游                  |
+| 項目                                                | 何時       | 說明                                             |
+| --------------------------------------------------- | ---------- | ------------------------------------------------ |
+| npm registry                                        | 建置映像檔 | 版本由兩份 lockfile 固定（根目錄與 `onprem/`）   |
+| Docker Hub（`node:24-bookworm-slim`）               | 建置映像檔 | 以 digest 固定                                   |
+| Debian 套件庫（chromium、fonts-wqy-microhei、tini） | 建置映像檔 | 版本隨建置時間而定；重建即取得 Chromium 安全更新 |
+| GitHub                                              | 無         | 建置不需要 `.git`，也不抓取上游                  |

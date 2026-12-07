@@ -38,6 +38,7 @@
 | 後續   | MCP 的內建 OAuth 2.1 授權伺服器；遠端 MCP 預設關閉（[ADR 0002](adr/0002-builtin-oauth-for-mcp.md)）                 | `eea1659`        |
 | 後續   | 登入雙重驗證：TOTP 與備援碼（[ADR 0003](adr/0003-totp-two-factor-login.md)）                                        | `a4e3ad6`        |
 | 後續   | 以官方 MCP SDK 用戶端做 OAuth 互通測試；補上 `insufficient_scope` 權限升級（ADR 0002 增補）                         | 本次提交         |
+| 後續   | 映像檔瘦身（1.05 GB → 725 MB）；前端 e2e 對地端伺服器（地端流程 5 項 + 上游既有的 e2e）                             | 本次提交         |
 
 ## 關鍵技術決策（都已有依據，不需重新討論）
 
@@ -56,6 +57,16 @@
 | MCP OAuth 內建於主機層，不外接 IdP；不透明 token、開放的動態註冊加限制、不支援 CIMD | 不得強制依賴第三方；CIMD 需要伺服器主動抓取外部 URL（SSRF）。見 ADR 0002                              |
 | 遠端 MCP 以獨立開關控制（`ALLSET_MCP_REMOTE_ENABLED`，預設關閉）                    | 網頁介面對外不應連帶讓 MCP 對外                                                                       |
 | 雙重驗證採 TOTP + 備援碼；WebAuthn 延後                                             | 現有頁面不使用 JavaScript，且 WebAuthn 在區域網路 IP 上不可用。見 ADR 0003                            |
+
+## 映像檔瘦身的決定（1.05 GB → 725 MB）
+
+| 作法                                                                   | 省下          | 依據與風險                                                                                                                                      |
+| ---------------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 移除 Mesa 的 DRI 驅動與只有它需要的 LLVM、Z3                           | 約 165 MB     | Chromium 以 headless 執行，繪圖走內建的 SwiftShader。瘦身後 `browser-check`（sandbox 啟用）通過，文字與 canvas 截圖正常，`ldd` 沒有缺少的函式庫 |
+| CJK 字型由 `fonts-noto-cjk` 改為 `fonts-wqy-microhei`                  | 約 85 MB      | 繁體、簡體都能排版（已截圖確認）。驗證碼是銀行提供的圖片，與字型無關。可逆：`--build-arg CJK_FONT_PACKAGE=fonts-noto-cjk`                       |
+| 移除圖示佈景、Vulkan 驗證層、文件與 man page（保留各套件的 copyright） | 約 65 MB      | 執行期不使用                                                                                                                                    |
+| 移除 npm、corepack、yarn 與 Node.js 標頭檔；最後一個階段壓成單一層     | 約 25 MB      | 執行期不需要套件管理工具，少一個攻擊面。代價：映像檔不再與基底映像檔共用層                                                                      |
+| **不做**：改用 `chromium-headless-shell`                               | （約 150 MB） | 舊式 headless 與一般瀏覽器的行為差異較大，容易被銀行網站辨識為自動化；沒有真實銀行可以驗證，不值得冒這個險                                      |
 
 ## 途中發現並修正的問題
 
@@ -78,6 +89,7 @@
 - 上游後端測試跑在地端 D1 相容層：101 個檔案、1166 個測試，全數通過。
 - 地端測試：10 個檔案、109 個測試，全數通過（含真實 Chromium、端到端同步管線（銀行端為 mock）、MCP OAuth、官方 MCP SDK 用戶端互通與雙重驗證）。
 - 上游的 format／lint／typecheck／後端測試／前端單元測試／建置在 `on-premises` 分支上的結果與 baseline 相同。
+- 前端 e2e（真實瀏覽器對真正啟動的地端伺服器）：地端專屬流程與上游既有的 e2e 全數通過。
 - Docker：乾淨建置、啟動、重啟與重建後資料保留、備份還原、優雅關機、非 root 與 sandbox，皆實際驗證。
 - GitHub Actions（原生 Ubuntu 24.04）：地端測試與 Docker 映像檔檢查通過；上游自己的 CI 在同一個 commit 上也通過。
 - 閒置時的封包擷取：0 個對外封包（修正 Chromium 背景連線之後）。
@@ -99,7 +111,8 @@
 ### 後續工作（未開始）
 
 見 [MIGRATION_PLAN.md](MIGRATION_PLAN.md)「待辦事項」：WebAuthn／OIDC、前端的平台化說明、
-相依套件弱點評估、映像檔瘦身、封包擷取驗證、前端 e2e、異地備份、CI。
+異地備份。
+（相依套件弱點評估、封包擷取驗證、CI、映像檔瘦身、前端 e2e 已完成。）
 
 ## 已知風險
 
