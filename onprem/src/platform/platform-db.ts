@@ -93,6 +93,70 @@ CREATE TABLE IF NOT EXISTS auth_login_failures (
   first_failed_at INTEGER NOT NULL,
   locked_until INTEGER
 );
+
+-- MCP OAuth 2.1 授權伺服器（見 docs/adr/0002）
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  client_id TEXT PRIMARY KEY NOT NULL,
+  client_name TEXT NOT NULL,
+  redirect_uris TEXT NOT NULL,
+  auth_method TEXT NOT NULL,
+  secret_hash TEXT,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code_hash TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES oauth_clients (client_id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES auth_users (id) ON DELETE CASCADE,
+  redirect_uri TEXT NOT NULL,
+  scopes TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER
+);
+
+-- 一次使用者同意 = 一個 grant；它底下的 access／refresh token 一起撤銷。
+CREATE TABLE IF NOT EXISTS oauth_grants (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id TEXT NOT NULL REFERENCES oauth_clients (client_id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES auth_users (id) ON DELETE CASCADE,
+  scopes TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER,
+  revoked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS oauth_grants_user ON oauth_grants (user_id);
+
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  token_hash TEXT PRIMARY KEY NOT NULL,
+  grant_id TEXT NOT NULL REFERENCES oauth_grants (id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  scopes TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id);
+
+-- 登入雙重驗證（見 docs/adr/0003）
+CREATE TABLE IF NOT EXISTS auth_totp (
+  user_id TEXT PRIMARY KEY NOT NULL REFERENCES auth_users (id) ON DELETE CASCADE,
+  secret_encrypted TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  enabled_at INTEGER,
+  last_step INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS auth_backup_codes (
+  code_hash TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES auth_users (id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS auth_backup_codes_user ON auth_backup_codes (user_id);
 `;
 
 export function initializePlatformDatabase(db: SqliteDatabase) {

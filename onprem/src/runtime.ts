@@ -12,6 +12,7 @@ import { decryptJson } from "../../apps/worker/src/platform/crypto";
 import type { Env, SyncQueueMessage } from "../../apps/worker/src/platform/env";
 import { createAiBinding } from "./ai/binding";
 import { AssertionAuthority } from "./auth/assertion";
+import { OAuthStore } from "./auth/oauth-store";
 import { AuthStore } from "./auth/store";
 import {
   AUTO_BACKUP_PREFIX,
@@ -224,6 +225,7 @@ export async function createRuntime(
     : undefined;
   const authority = new AssertionAuthority();
   const auth = new AuthStore(platformSqlite);
+  const oauthStore = new OAuthStore(platformSqlite);
   const setupToken = new SetupTokenManager(
     platformSqlite,
     config.secretsDirectory,
@@ -356,6 +358,8 @@ export async function createRuntime(
     publicUrl: config.publicUrl,
     sessionTtlMs: config.sessionTtlMs,
     mcpEnabled: config.mcpEnabled && !config.demoMode,
+    oauth: config.mcpOAuthEnabled ? oauthStore : undefined,
+    mcpRemoteEnabled: config.mcpRemoteEnabled,
     log,
   });
 
@@ -366,6 +370,7 @@ export async function createRuntime(
     env,
     handler,
     auth,
+    oauthStore,
     queue,
     scheduler,
     browser,
@@ -409,7 +414,10 @@ export async function createRuntime(
       scheduler.register({
         name: "session-cleanup",
         intervalMinutes: 60,
-        run: async () => auth.deleteExpiredSessions(),
+        run: async () => {
+          auth.deleteExpiredSessions();
+          oauthStore.deleteExpired();
+        },
       });
     },
 

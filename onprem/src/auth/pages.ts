@@ -1,5 +1,6 @@
 // 地端登入、首次設定與帳號管理頁。刻意不依賴前端 bundle：純 HTML 與 inline CSS，
 // 沒有任何 JavaScript，搭配嚴格的 CSP。
+import type { OAuthGrantInfo } from "./oauth-store";
 import type { ApiTokenInfo } from "./store";
 
 export function escapeHtml(value: string) {
@@ -41,7 +42,11 @@ a { color:var(--accent); }
 footer { color:var(--muted); font-size:.85rem; margin-top:1.5rem; }
 `;
 
-function page(title: string, body: string, options: { wide?: boolean } = {}) {
+export function page(
+  title: string,
+  body: string,
+  options: { wide?: boolean } = {},
+) {
   return `<!doctype html>
 <html lang="zh-Hant">
 <head>
@@ -60,7 +65,7 @@ ${body}
 </html>`;
 }
 
-function errorBlock(message?: string) {
+export function errorBlock(message?: string) {
   return message
     ? `<p class="error" role="alert">${escapeHtml(message)}</p>`
     : "";
@@ -114,7 +119,7 @@ ${errorBlock(input.error)}
   );
 }
 
-function formatTime(value: number | null) {
+export function formatTime(value: number | null) {
   return value === null
     ? "—"
     : new Date(value).toISOString().replace("T", " ").slice(0, 16) + " UTC";
@@ -129,12 +134,25 @@ const SCOPE_LABELS: Record<string, string> = {
 export function accountPage(input: {
   username: string;
   tokens: ApiTokenInfo[];
+  grants?: OAuthGrantInfo[];
+  twoFactorEnabled?: boolean;
   mcpUrl: string;
   mcpEnabled: boolean;
   error?: string;
   notice?: string;
   newToken?: string;
 }) {
+  const grantRows = (input.grants ?? [])
+    .map(
+      (grant) => `<tr>
+<td>${escapeHtml(grant.clientName)}</td>
+<td>${grant.scopes.map((scope) => SCOPE_LABELS[scope] ?? scope).join("、")}</td>
+<td>${formatTime(grant.createdAt)}</td>
+<td>${formatTime(grant.lastUsedAt)}</td>
+<td><form method="post" action="/onprem/account/grants/revoke"><input type="hidden" name="id" value="${escapeHtml(grant.id)}"><button class="danger" type="submit">撤銷</button></form></td>
+</tr>`,
+    )
+    .join("\n");
   const active = input.tokens.filter((token) => token.revokedAt === null);
   const rows = active
     .map(
@@ -193,6 +211,22 @@ ${
 </select>
 <button type="submit">建立權杖</button>
 </form>
+</div>
+
+<h2>已授權的應用程式（OAuth）</h2>
+<div class="card">
+<p class="hint">支援 OAuth 的 AI 助理會在連線時開啟授權頁，由你決定要給它哪些權限。撤銷後它的存取權立即失效。</p>
+${
+  grantRows
+    ? `<table><thead><tr><th>應用程式</th><th>權限</th><th>授權時間</th><th>上次使用</th><th></th></tr></thead><tbody>${grantRows}</tbody></table>`
+    : `<p class="hint">目前沒有已授權的應用程式。</p>`
+}
+</div>
+
+<h2>雙重驗證</h2>
+<div class="card">
+<p>${input.twoFactorEnabled ? "已啟用：登入時除了密碼，還需要驗證器 App 的驗證碼。" : "尚未啟用。啟用後，登入時除了密碼還需要驗證器 App 產生的驗證碼。"}</p>
+<p><a href="/onprem/account/2fa">${input.twoFactorEnabled ? "管理雙重驗證" : "設定雙重驗證"}</a></p>
 </div>
 
 <h2>變更密碼</h2>

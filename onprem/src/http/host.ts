@@ -12,6 +12,8 @@ import {
   type AssertionAuthority,
   type Identity,
 } from "../auth/assertion";
+import { createOAuthRoutes, MCP_RESOURCE_PATH } from "../auth/oauth";
+import { ACCESS_TOKEN_PREFIX, type OAuthStore } from "../auth/oauth-store";
 import { accountPage, loginPage, messagePage, setupPage } from "../auth/pages";
 import {
   PASSWORD_MIN_LENGTH,
@@ -37,6 +39,10 @@ export type HostDependencies = {
   publicUrl?: URL;
   sessionTtlMs: number;
   mcpEnabled: boolean;
+  /** MCP 的 OAuth 授權伺服器；未提供時只接受 API token。 */
+  oauth?: OAuthStore;
+  /** 是否允許從 loopback 以外的主機名稱使用 MCP 與 OAuth。預設關閉。 */
+  mcpRemoteEnabled: boolean;
   log?: (event: Record<string, unknown>) => void;
 };
 
@@ -57,6 +63,8 @@ const PUBLIC_ASSETS = new Set([
   "/icon-192x192.png",
   "/icon-512x512.png",
 ]);
+
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 const PAGE_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
@@ -195,6 +203,31 @@ export function createHostHandler(deps: HostDependencies) {
     return new URLSearchParams(text);
   }
 
+  /** 用戶端實際使用的 origin：OAuth 的 issuer 與 MCP 的 resource 都由它決定。 */
+  function externalOrigin(request: Request) {
+    const url = new URL(request.url);
+    const host = request.headers.get("Host") ?? url.host;
+    const scheme = LOOPBACK_HOSTNAMES.has(url.hostname)
+      ? url.protocol
+      : isSecure(request)
+        ? "https:"
+        : "http:";
+    return `${scheme}//${host}`;
+  }
+
+  const oauth = deps.oauth
+    ? createOAuthRoutes({
+        store: deps.oauth,
+        html,
+        redirect,
+        readForm,
+        isSameOrigin,
+        sessionUser,
+        externalOrigin,
+        log: deps.log,
+      })
+    : undefined;
+
   // ---- /onprem/* -----------------------------------------------------------
 
   async function handleSetup(request: Request) {
@@ -331,6 +364,7 @@ export function createHostHandler(deps: HostDependencies) {
         accountPage({
           username: user.username,
           tokens: deps.auth.listApiTokens(user.id),
+          grants: deps.oauth?.listGrants(user.id) ?? [],
           mcpUrl,
           mcpEnabled: deps.mcpEnabled,
           ...extra,
@@ -375,6 +409,17 @@ export function createHostHandler(deps: HostDependencies) {
         revoked ? 200 : 404,
       );
     }
+    if (pathname === "/onprem/account/grants/revoke") {
+      const revoked =
+        deps.oauth?.revokeUserGrant(user.id, form.get("id") ?? "") ?? false;
+      if (revoked) deps.log?.({ event: "onprem_oauth_grant_revoked_by_user" });
+      return render(
+        revoked
+          ? { notice: "已撤銷這個應用程式的存取權。" }
+          : { error: "找不到這筆授權。" },
+        revoked ? 200 : 404,
+      );
+    }
     if (pathname === "/onprem/account/password") {
       if (!deps.auth.checkPassword(user.username, form.get("current") ?? ""))
         return render({ error: "目前的密碼不正確。" }, 403);
@@ -399,10 +444,27 @@ export function createHostHandler(deps: HostDependencies) {
 
   // ---- 身分驗證 ------------------------------------------------------------
 
-  function authenticate(request: Request): Identity | undefined {
+  function authenticate(
+    request: Request,
+    isMcp: boolean,
+  ): Identity | undefined {
     const authorization = request.headers.get("Authorization");
     if (authorization) {
       const match = /^Bearer\s+(\S+)$/i.exec(authorization.trim());
+      if (match?.[1]!.startsWith(ACCESS_TOKEN_PREFIX)) {
+        // OAuth access token 綁定在這台主機的 /mcp（RFC 8707），不能用來呼叫 /api。
+        const granted = isMcp
+          ? deps.oauth?.findAccessToken(match[1]!)
+          : undefined;
+        return granted &&
+          granted.resource === `${externalOrigin(request)}${MCP_RESOURCE_PATH}`
+          ? {
+              username: granted.user.username,
+              kind: "token",
+              scopes: granted.scopes,
+            }
+          : undefined;
+      }
       const found = match ? deps.auth.findApiToken(match[1]!) : undefined;
       // 帶了 Authorization 卻無效時直接拒絕，不退回使用 Cookie。
       return found
@@ -473,6 +535,27 @@ export function createHostHandler(deps: HostDependencies) {
       );
     }
 
+    const isMcpPath = pathname === "/mcp" || pathname.startsWith("/mcp/");
+    const isOAuthPath =
+      pathname.startsWith("/onprem/oauth/") ||
+      pathname.startsWith("/.well-known/oauth-");
+    // 遠端 MCP 存取預設關閉：只有 loopback 可以使用 MCP 與它的授權端點。
+    if (
+      (isMcpPath || isOAuthPath) &&
+      !deps.mcpRemoteEnabled &&
+      !LOOPBACK_HOSTNAMES.has(url.hostname.toLowerCase())
+    )
+      return apiError(
+        403,
+        "UNAUTHORIZED",
+        "Remote MCP access is disabled on this deployment (ALLSET_MCP_REMOTE_ENABLED=false).",
+      );
+    if (isOAuthPath) {
+      const handled =
+        deps.mcpEnabled && oauth ? await oauth.handle(request, url) : undefined;
+      return handled ?? apiError(404, "NOT_FOUND", "Not found.");
+    }
+
     if (pathname === "/onprem/setup") return handleSetup(request);
     if (pathname === "/onprem/login") return handleLogin(request, info);
     if (pathname === "/onprem/logout" || pathname === "/cdn-cgi/access/logout")
@@ -503,7 +586,7 @@ export function createHostHandler(deps: HostDependencies) {
     if ((method === "GET" || method === "HEAD") && PUBLIC_ASSETS.has(pathname))
       return deps.forward(new Request(request, { headers: forwardedHeaders }));
 
-    const identity = authenticate(request);
+    const identity = authenticate(request, isMcp);
     if (!identity) {
       const wantsPage =
         !isApi &&
@@ -519,7 +602,17 @@ export function createHostHandler(deps: HostDependencies) {
         "UNAUTHORIZED",
         "Authentication is required.",
       );
-      response.headers.set("WWW-Authenticate", 'Bearer realm="all-set"');
+      response.headers.set(
+        "WWW-Authenticate",
+        isMcp && oauth
+          ? oauth.challenge(
+              request,
+              request.headers.has("Authorization")
+                ? "invalid_token"
+                : undefined,
+            )
+          : 'Bearer realm="all-set"',
+      );
       return response;
     }
 

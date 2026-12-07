@@ -30,6 +30,10 @@ export type OnPremConfig = {
   trustProxy: boolean;
   sessionTtlMs: number;
   mcpEnabled: boolean;
+  /** MCP 的內建 OAuth 2.1 授權伺服器。 */
+  mcpOAuthEnabled: boolean;
+  /** 允許從 loopback 以外的主機名稱使用 MCP（含 OAuth）。預設關閉。 */
+  mcpRemoteEnabled: boolean;
   demoMode: boolean;
   timezone: string;
   scheduler: { enabled: boolean; intervalMinutes: number };
@@ -198,6 +202,8 @@ export function loadConfig(
       60 *
       1000,
     mcpEnabled: bool(env, "ALLSET_MCP_ENABLED", true),
+    mcpOAuthEnabled: bool(env, "ALLSET_MCP_OAUTH_ENABLED", true),
+    mcpRemoteEnabled: bool(env, "ALLSET_MCP_REMOTE_ENABLED", false),
     demoMode: bool(env, "DEMO_MODE", false),
     timezone: env.TZ?.trim() || "Asia/Taipei",
     scheduler: {
