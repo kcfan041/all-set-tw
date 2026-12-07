@@ -20,6 +20,7 @@
     "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
     "@types/better-sqlite3": "9.6.0",
     "@types/node": "^24.0.0"
   }

@@ -193,12 +193,19 @@ export function createOAuthRoutes(kit: OAuthKit) {
     };
   }
 
-  /** /mcp 回 401 時的 WWW-Authenticate，讓用戶端找到授權伺服器。 */
-  function challenge(request: Request, error?: string) {
+  /**
+   * /mcp 的 WWW-Authenticate。401 時讓用戶端找到授權伺服器，只提示 read（最小權限）；
+   * 403 insufficient_scope 時帶上這次操作需要的 scope，讓用戶端發起權限升級（step-up）。
+   */
+  function challenge(
+    request: Request,
+    error?: string,
+    scopes: readonly TokenScope[] = ["read"],
+  ) {
     const parts = [
       'Bearer realm="all-set"',
       `resource_metadata="${kit.externalOrigin(request)}${OAUTH_PATHS.protectedResource}${MCP_RESOURCE_PATH}"`,
-      'scope="read"',
+      `scope="${TOKEN_SCOPES.filter((scope) => scopes.includes(scope)).join(" ")}"`,
     ];
     if (error) parts.push(`error="${error}"`);
     return parts.join(", ");

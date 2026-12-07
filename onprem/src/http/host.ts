@@ -5,7 +5,7 @@
 //
 // 預設拒絕：沒有通過驗證的請求不會到達上游程式碼，靜態資源也一樣
 // （少數不含資料的 PWA 圖示與 manifest 例外，瀏覽器抓取它們時不帶 Cookie）。
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import {
   ASSERTION_HEADER,
   isRequestAllowed,
@@ -828,15 +828,61 @@ export function createHostHandler(deps: HostDependencies) {
       );
     }
 
-    forwardedHeaders.set(ASSERTION_HEADER, deps.authority.issue(identity));
+    // OAuth 的 MCP 工具呼叫：工具在 Worker 內部轉呼叫 /api 時若因缺少 scope 被拒絕，
+    // 上游只會把它包成工具的錯誤文字（HTTP 200）。照 MCP 授權規範，這種情況應該回
+    // 403 insufficient_scope，支援的用戶端才會帶使用者回到同意頁要求更多權限。
+    const stepUp =
+      isMcp &&
+      oauth &&
+      method === "POST" &&
+      identity.kind === "token" &&
+      /^Bearer\s+(\S+)$/i
+        .exec((request.headers.get("Authorization") ?? "").trim())?.[1]
+        ?.startsWith(ACCESS_TOKEN_PREFIX)
+        ? randomUUID()
+        : undefined;
+
+    forwardedHeaders.set(
+      ASSERTION_HEADER,
+      deps.authority.issue(stepUp ? { ...identity, stepUp } : identity),
+    );
     // Bearer token 已在主機層驗證完畢，不需要再傳給應用程式。
     forwardedHeaders.delete("Authorization");
-    return deps.forward(
+    const forwarded = deps.forward(
       new Request(request, {
         headers: forwardedHeaders,
         ...(request.body ? { duplex: "half" } : {}),
       } as RequestInit),
     );
+    if (!stepUp || !oauth) return forwarded;
+
+    try {
+      const response = await forwarded;
+      // 必須等工具執行完才知道有沒有被拒絕；上游的 MCP 是無狀態的，每個 POST 都會結束。
+      const body = await response.arrayBuffer();
+      const missing = deps.authority.takeDenial(stepUp);
+      if (!missing)
+        return new Response(body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
+      const denied = apiError(
+        403,
+        "UNAUTHORIZED",
+        `This operation requires additional permission: ${missing.join(", ")}.`,
+      );
+      denied.headers.set(
+        "WWW-Authenticate",
+        oauth.challenge(request, "insufficient_scope", [
+          ...identity.scopes,
+          ...missing,
+        ]),
+      );
+      return denied;
+    } finally {
+      deps.authority.takeDenial(stepUp);
+    }
   }
 
   return async function handle(

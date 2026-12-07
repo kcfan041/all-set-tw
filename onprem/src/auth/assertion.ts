@@ -17,6 +17,11 @@ export type Identity = {
   /** session：瀏覽器登入，擁有全部權限。token：API token，依 scopes 限制。 */
   kind: "session" | "token";
   scopes: TokenScope[];
+  /**
+   * 只用於 OAuth 的 MCP 請求：主機層為這一次請求產生的識別碼。
+   * 內部 /api 呼叫因為缺少 scope 被拒絕時，以它回報給主機層（見 takeDenial）。
+   */
+  stepUp?: string;
 };
 
 type AssertionPayload = Identity & { exp: number };
@@ -42,8 +47,22 @@ export function isRequestAllowed(
   return identity.scopes.includes("sync") && SYNC_PATH.test(pathname);
 }
 
+/** 這個請求最少需要哪一個 scope（read 以外）。 */
+export function requiredScope(method: string, pathname: string): TokenScope {
+  if (SAFE_METHODS.has(method.toUpperCase())) return "read";
+  return SYNC_PATH.test(pathname) ? "sync" : "write";
+}
+
 export class AssertionAuthority {
   private readonly key = randomBytes(32);
+  private readonly denials = new Map<string, Set<TokenScope>>();
+
+  /** 取出（並清除）某次請求在 Worker 內部因缺少 scope 被拒絕的紀錄。 */
+  takeDenial(stepUp: string): TokenScope[] | undefined {
+    const denied = this.denials.get(stepUp);
+    this.denials.delete(stepUp);
+    return denied ? [...denied] : undefined;
+  }
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -81,6 +100,7 @@ export class AssertionAuthority {
         username: parsed.username,
         kind: parsed.kind,
         scopes: parsed.scopes,
+        ...(typeof parsed.stepUp === "string" ? { stepUp: parsed.stepUp } : {}),
       };
     } catch {
       return undefined;
@@ -94,18 +114,20 @@ export class AssertionAuthority {
         const identity = this.read(request.headers.get(ASSERTION_HEADER));
         if (!identity)
           return { ok: false, message: "Authentication is required." };
-        if (
-          !isRequestAllowed(
-            identity,
-            request.method,
-            new URL(request.url).pathname,
-          )
-        )
+        const { pathname } = new URL(request.url);
+        if (!isRequestAllowed(identity, request.method, pathname)) {
+          if (identity.stepUp) {
+            const denied =
+              this.denials.get(identity.stepUp) ?? new Set<TokenScope>();
+            denied.add(requiredScope(request.method, pathname));
+            this.denials.set(identity.stepUp, denied);
+          }
           return {
             ok: false,
             message:
               "This API token is not allowed to perform this operation (missing scope).",
           };
+        }
         return { ok: true, email: identity.username };
       },
     };

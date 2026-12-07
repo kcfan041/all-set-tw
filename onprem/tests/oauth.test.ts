@@ -317,16 +317,36 @@ describe("MCP OAuth 2.1", () => {
       path: "/manual-assets",
       body: asset,
     });
-    const denied = await toolResult(await mcp(tokens.access_token, write));
-    expect(denied.result?.isError).toBe(true);
-    expect(denied.result!.content[0]!.text).toContain("UNAUTHORIZED");
-    const sync = await toolResult(
-      await mcp(
-        tokens.access_token,
-        toolCall("sync_sources", { connectorIds: ["esun"] }),
-      ),
+    // 缺少 scope 時回 403 insufficient_scope，並指出需要的 scope（MCP 的權限升級流程）。
+    const denied = await mcp(tokens.access_token, write);
+    expect(denied.status).toBe(403);
+    const challenge = denied.headers.get("WWW-Authenticate")!;
+    expect(challenge).toContain('error="insufficient_scope"');
+    expect(challenge).toContain('scope="read write"');
+    expect(challenge).toContain(
+      `resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`,
     );
-    expect(sync.result!.content[0]!.text).toContain("UNAUTHORIZED");
+    const sync = await mcp(
+      tokens.access_token,
+      toolCall("sync_sources", { connectorIds: ["esun"] }),
+    );
+    expect(sync.status).toBe(403);
+    expect(sync.headers.get("WWW-Authenticate")).toContain('scope="read sync"');
+    // 讀取不受影響，回應內容原樣傳回。
+    const read = await mcp(tokens.access_token, toolCall("whoami"));
+    expect(read.status).toBe(200);
+    expect((await toolResult(read)).result?.isError).not.toBe(true);
+
+    // 手動建立的 API token 沒有授權伺服器可以升級，維持原本的行為：工具回報錯誤。
+    const created = await browser.form("/onprem/account/tokens", {
+      name: "read-only",
+    });
+    const apiToken = /ast_[A-Za-z0-9_-]+/.exec(await created.text())![0];
+    const viaApiToken = await mcp(apiToken, write);
+    expect(viaApiToken.status).toBe(200);
+    expect((await toolResult(viaApiToken)).result!.content[0]!.text).toContain(
+      "UNAUTHORIZED",
+    );
 
     // 使用者在同意頁勾選後才有寫入權限。
     const elevated = await connect({ scope: "read write", tick: ["write"] });
