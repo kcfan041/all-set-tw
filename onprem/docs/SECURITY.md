@@ -154,10 +154,11 @@ Chromium 會載入銀行網站的內容，是整個系統中攻擊面最大的�
 預設值稍大。相對地，它讓 Chromium 的 sandbox 得以運作——沒有 sandbox 時，一個被攻破的分頁可以直接讀取
 同一個使用者擁有的資料庫與金鑰。兩害相權，保留 sandbox 比較安全。
 
-**sandbox 無法使用的主機：** 部分發行版（例如 Ubuntu 23.10 之後）以 AppArmor 限制非特權 user namespace，
-此時 Chromium 會啟動失敗，日誌會提示。可以調整主機的 AppArmor 設定，或明確設定
-`ALLSET_BROWSER_SANDBOX=false`。後者會在每次啟動時留下警告；這是使用者明確做出的選擇，不是預設值。
-**此情境尚未在實機驗證**，見 [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md)。
+**sandbox 無法使用的主機：** 主機若限制非特權 user namespace（核心參數、AppArmor 或 SELinux），
+Chromium 會啟動失敗，日誌會提示。可以調整主機設定，或明確設定 `ALLSET_BROWSER_SANDBOX=false`。
+後者會在每次啟動時留下警告；這是使用者明確做出的選擇，不是預設值。
+實測可用的環境：Docker Desktop（WSL2）與 Ubuntu 24.04 的 Docker Engine。其他發行版未測，
+見 [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md)。
 
 ## AI 與 MCP
 

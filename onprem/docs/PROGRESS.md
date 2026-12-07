@@ -28,6 +28,8 @@
 | 8      | Dockerfile、compose、seccomp 設定、啟動時瀏覽器自我檢測、正常關機標記                                               | `1e609e5`        |
 | 9      | 啟動時確認金鑰與既有資料相符                                                                                        | `799fc62`        |
 | 10     | 文件                                                                                                                | `173c3e6` 及之後 |
+| 後續   | 擋下 Chromium 的背景連線（封包擷取驗證）；`browser-check --hold`                                                    | `eeb9b71`        |
+| 後續   | 相依套件弱點判讀；地端 CI workflow（原生 Ubuntu 24.04 上通過）                                                      | `13e436a`        |
 
 ## 關鍵技術決策（都已有依據，不需重新討論）
 
@@ -64,20 +66,22 @@
 - 地端測試：7 個檔案、71 個測試，全數通過（含真實 Chromium 與端到端同步管線，銀行端為 mock）。
 - 上游的 format／lint／typecheck／後端測試／前端單元測試／建置在 `on-premises` 分支上的結果與 baseline 相同。
 - Docker：乾淨建置、啟動、重啟與重建後資料保留、備份還原、優雅關機、非 root 與 sandbox，皆實際驗證。
+- GitHub Actions（原生 Ubuntu 24.04）：地端測試與 Docker 映像檔檢查通過；上游自己的 CI 在同一個 commit 上也通過。
+- 閒置時的封包擷取：0 個對外封包（修正 Chromium 背景連線之後）。
 
 ## 尚未完成
 
 ### 需要人工介入（Blocked）
 
-| 項目                                                   | 阻礙                                               | 解除條件                                                                                      |
-| ------------------------------------------------------ | -------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| 真實銀行登入與同步（全部 22 個來源）                   | 開發過程不使用真實帳密，也不對金融機構發自動化請求 | 帳戶持有人依 [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md) 的人工驗收清單在正式環境執行  |
-| 原生 Linux 主機上的 Chromium sandbox                   | 開發環境只有 Docker Desktop（WSL2）                | 在 Linux 主機（特別是 Ubuntu 24.04）執行 `docker compose up -d` 並檢查 `onprem_browser_ready` |
-| ARM64 實機                                             | 只有 QEMU 模擬；模擬下 sandbox 無法啟動            | 在 ARM64 主機或 Apple Silicon 上驗證                                                          |
-| macOS                                                  | 沒有 macOS 環境                                    | 在 Docker Desktop for macOS 上驗證                                                            |
-| AI 的實際效果                                          | 沒有設定任何模型                                   | 以選定的模型測試驗證碼辨識率與分類品質                                                        |
-| 真實 D1 匯出檔的匯入（合成的傾印檔已在 Docker 內驗證） | 沒有 Cloudflare 帳號                               | 以 `wrangler d1 export` 的輸出執行 `allset import-d1`                                         |
-| Web Push 實際送達                                      | 需要瀏覽器訂閱與推播服務                           | 在瀏覽器訂閱後觸發一次同步通知                                                                |
+| 項目                                                                | 阻礙                                               | 解除條件                                                                                     |
+| ------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 真實銀行登入與同步（全部 22 個來源）                                | 開發過程不使用真實帳密，也不對金融機構發自動化請求 | 帳戶持有人依 [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md) 的人工驗收清單在正式環境執行 |
+| 其他 Linux 發行版上的 Chromium sandbox（Ubuntu 24.04 已由 CI 驗證） | 沒有其他發行版的環境                               | 在該主機執行 `docker compose up -d` 並檢查 `onprem_browser_ready`                            |
+| ARM64 實機                                                          | 只有 QEMU 模擬；模擬下 sandbox 無法啟動            | 在 ARM64 主機或 Apple Silicon 上驗證                                                         |
+| macOS                                                               | 沒有 macOS 環境                                    | 在 Docker Desktop for macOS 上驗證                                                           |
+| AI 的實際效果                                                       | 沒有設定任何模型                                   | 以選定的模型測試驗證碼辨識率與分類品質                                                       |
+| 真實 D1 匯出檔的匯入（合成的傾印檔已在 Docker 內驗證）              | 沒有 Cloudflare 帳號                               | 以 `wrangler d1 export` 的輸出執行 `allset import-d1`                                        |
+| Web Push 實際送達                                                   | 需要瀏覽器訂閱與推播服務                           | 在瀏覽器訂閱後觸發一次同步通知                                                               |
 
 ### 後續工作（未開始）
 

@@ -170,6 +170,26 @@ CI 與 `scripts/` 沒有修改。
 
 傾印檔是自行產生的，不是真實的 `wrangler d1 export` 輸出；真實匯出檔可能有這裡沒有涵蓋的差異。
 
+## 5a. GitHub Actions（原生 Ubuntu 24.04）
+
+`.github/workflows/onprem.yml` 在每次推送 `on-premises` 時執行。Run 47756196664（commit `13e436a`）：
+
+| Job           | 內容                                                                                                                                                                  | 結果 |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
+| Runtime tests | 型別檢查；地端測試 71 項（瀏覽器測試使用 runner 上的 Google Chrome，sandbox 啟用）；上游測試跑在地端 D1 層                                                            | 通過 |
+| Docker image  | `docker compose up -d --build`、健康檢查、未登入與錯誤 Host 被拒絕、uid 1000／無 capability／no-new-privileges、只綁 loopback、`allset browser-check`（sandbox 啟用） | 通過 |
+
+這是第一個**不是 Docker Desktop** 的驗證環境：原生 Linux 核心上的 Docker Engine，套用 `seccomp-chromium.json` 後
+Chromium sandbox 可以啟動。
+
+第一次執行（`eeb9b71`）時 Runtime tests 的 5 個瀏覽器測試失敗：測試挑到 runner 上的 `/usr/bin/chromium`，
+它在 Ubuntu 24.04 沒有 AppArmor 設定而無法建立 sandbox。改為指定 Google Chrome 後通過。
+這與容器內的 Chromium 無關（Docker image job 兩次都通過）。
+
+同一次推送也觸發了上游自己的 CI workflow（format、lint、typecheck、後端測試含部署腳本測試、前端測試、建置），
+在 `eeb9b71` 上通過。先前在本機容器內失敗的三個部署腳本測試在 GitHub 的 runner 上沒有失敗，
+可見那是本機容器環境的差異。
+
 ## 6. ARM64
 
 在 x86-64 主機上以 QEMU 模擬建置與執行 `linux/arm64` 映像檔：
@@ -241,7 +261,7 @@ sandbox 的失敗發生在 QEMU 使用者模式模擬之下，這種環境本來
 請在解讀上面的結果時記得：
 
 1. **沒有任何真實銀行的測試。** 所有銀行互動都是 mock 或上游的 fixture。
-2. 主要的驗證環境是 Docker Desktop for Windows。原生 Linux、macOS、ARM64 實機都沒有測試。
+2. 驗證環境是 Docker Desktop for Windows 與 GitHub Actions 的 Ubuntu 24.04。macOS、ARM64 實機與其他 Linux 發行版都沒有測試。
 3. AI provider 只測了協定轉接（以假的 HTTP 回應），沒有連接任何真實模型。
 4. 沒有長時間執行的測試（記憶體洩漏、數週的排程穩定性、資料庫成長）。
 5. 沒有併發壓力測試。這是個人用的系統，Queue 一次處理一則訊息。

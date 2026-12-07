@@ -109,14 +109,14 @@
 
 ## 平台
 
-| 平台                                       | 建置                                | 啟動 | 測試                         | 備註                                                           |
-| ------------------------------------------ | ----------------------------------- | ---- | ---------------------------- | -------------------------------------------------------------- |
-| Docker Desktop for Windows（WSL2）x86-64   | ✅                                  | ✅   | ✅ 全部驗證情境              | 開發與驗證環境                                                 |
-| Linux x86-64 容器（Node 24、Chromium 156） | ✅                                  | ✅   | ✅ 地端 70 項 + 上游 1166 項 | 在 Docker Desktop 的 Linux VM 內執行                           |
-| 原生 Linux 主機（Docker Engine）           | ⬜                                  | ⬜   | ⬜                           | 預期可用；seccomp／AppArmor 與 user namespace 的行為需實機確認 |
-| Linux ARM64                                | 見 [TEST_REPORT.md](TEST_REPORT.md) | 同左 | ⬜                           | 僅在 QEMU 模擬下檢查，未在實機驗證                             |
-| Docker Desktop for macOS（Apple Silicon）  | ⬜                                  | ⬜   | ⬜                           | 未驗證                                                         |
-| Docker Desktop for macOS（Intel）          | ⬜                                  | ⬜   | ⬜                           | 未驗證                                                         |
+| 平台                                                  | 建置                                | 啟動 | 測試                                                        | 備註                                                                                      |
+| ----------------------------------------------------- | ----------------------------------- | ---- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Docker Desktop for Windows（WSL2）x86-64              | ✅                                  | ✅   | ✅ 全部驗證情境                                             | 開發與驗證環境                                                                            |
+| Linux x86-64 容器（Node 24、Chromium 156）            | ✅                                  | ✅   | ✅ 地端 70 項 + 上游 1166 項                                | 在 Docker Desktop 的 Linux VM 內執行                                                      |
+| 原生 Linux 主機（Docker Engine，Ubuntu 24.04 x86-64） | ✅                                  | ✅   | ✅ 地端 71 項 + 上游 1166 項；容器強化與 sandbox 瀏覽器檢測 | GitHub Actions 的 `ubuntu-24.04` runner（`.github/workflows/onprem.yml`）。其他發行版未測 |
+| Linux ARM64                                           | 見 [TEST_REPORT.md](TEST_REPORT.md) | 同左 | ⬜                                                          | 僅在 QEMU 模擬下檢查，未在實機驗證                                                        |
+| Docker Desktop for macOS（Apple Silicon）             | ⬜                                  | ⬜   | ⬜                                                          | 未驗證                                                                                    |
+| Docker Desktop for macOS（Intel）                     | ⬜                                  | ⬜   | ⬜                                                          | 未驗證                                                                                    |
 
 ## 人工驗收清單
 

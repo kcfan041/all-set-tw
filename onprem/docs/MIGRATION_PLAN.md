@@ -62,7 +62,7 @@
 
 1. **真實銀行驗證**：依 [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md) 的人工驗收清單，逐一以真實帳戶測試。
    在此之前，不應把任何資料來源視為已在地端支援。
-2. **原生 Linux 主機與 macOS 的驗證**：特別是 Chromium sandbox 在 AppArmor 限制 user namespace 的發行版上的行為。
+2. **macOS 與其他 Linux 發行版的驗證**。Ubuntu 24.04（Docker Engine）已由 CI 驗證，包含 Chromium sandbox。
 3. **ARM64 實機驗證**。
 4. **以真實模型評估 AI**：驗證碼辨識率、分類品質，並給出建議的模型。
 5. **D1 匯入**：以真實的 `wrangler d1 export` 輸出檔驗證搬遷流程。

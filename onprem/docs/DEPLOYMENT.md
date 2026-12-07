@@ -452,7 +452,7 @@ docker compose run --rm allset sh -c 'cp /data/backups/pre-migration-<時間>.sq
 如果日誌顯示 Chromium 無法啟動，且訊息提到 sandbox 或 namespace：
 
 - 確認是以 `docker compose` 啟動（`docker run` 不會自動套用 seccomp 設定）。
-- 部分發行版（Ubuntu 23.10 之後）以 AppArmor 限制非特權 user namespace。可以在主機上放寬這項限制，
+- 部分主機會限制非特權 user namespace（核心參數或 AppArmor／SELinux 設定）。Ubuntu 24.04 的 Docker Engine 在預設設定下實測可用；若你的主機不行，可以放寬這項限制，
   或在 `.env` 設定 `ALLSET_BROWSER_SANDBOX=false`。後者會降低隔離程度，請先閱讀
   [SECURITY.md](SECURITY.md)「瀏覽器隔離」。
 
@@ -460,12 +460,12 @@ docker compose run --rm allset sh -c 'cp /data/backups/pre-migration-<時間>.sq
 
 ## 平台支援
 
-| 平台                                             | 狀態                                                                                                                                       |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Docker Desktop for Windows（WSL2，x86-64）       | 已驗證：建置、啟動、全部驗證情境                                                                                                           |
-| Linux x86-64（Docker Engine）                    | 映像檔本身是 Linux x86-64 並已在其中執行全部測試；但**原生 Linux 主機**（非 Docker Desktop 的 VM）尚未實測，seccomp／AppArmor 行為可能不同 |
-| Linux ARM64                                      | 映像檔可建置並啟動（見 TEST_REPORT）；在模擬器下執行，未在實機驗證                                                                         |
-| Docker Desktop for macOS（Apple Silicon／Intel） | 未驗證                                                                                                                                     |
+| 平台                                             | 狀態                                                                                                             |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| Docker Desktop for Windows（WSL2，x86-64）       | 已驗證：建置、啟動、全部驗證情境                                                                                 |
+| Linux x86-64（Docker Engine）                    | 已驗證：Ubuntu 24.04（GitHub Actions runner）上建置、啟動、容器強化檢查與 sandbox 瀏覽器檢測通過。其他發行版未測 |
+| Linux ARM64                                      | 映像檔可建置並啟動（見 TEST_REPORT）；在模擬器下執行，未在實機驗證                                               |
+| Docker Desktop for macOS（Apple Silicon／Intel） | 未驗證                                                                                                           |
 
 ## 疑難排解
 
