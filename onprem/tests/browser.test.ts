@@ -68,6 +68,8 @@ describe.skipIf(!executablePath)("本機瀏覽器 binding", () => {
       maxSessions,
       sandbox,
       headless: true,
+      // 啟動失敗時把原因印出來（例如主機不允許 sandbox）。
+      log: (event) => console.error(JSON.stringify(event)),
     });
     fetcher = binding.asBinding();
   };

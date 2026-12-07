@@ -72,12 +72,12 @@
 6. MCP 的 OAuth：讓只支援 OAuth 的 AI 服務可以連線（或驗證 OAuth gateway 的組合）。
 7. 登入的多因素驗證（TOTP）或 OIDC 整合。
 8. 前端依部署平台顯示正確的 MCP 教學與帳號管理連結（需要修改上游前端，適合以 PR 方式貢獻）。
-9. 逐一評估 `npm audit` 回報的相依套件弱點。
+9. ~~逐一評估 `npm audit` 回報的相依套件弱點。~~ 已完成，見 [SECURITY.md](SECURITY.md)「相依套件」。後續：追蹤上游升級。
 10. 縮小映像檔（目前 1.05 GB，其中 Chromium 與 CJK 字型佔大部分）。
-11. 以封包擷取確認閒置時沒有非預期的對外連線。
+11. ~~以封包擷取確認閒置時沒有非預期的對外連線。~~ 已完成；過程中發現並擋下 Chromium 的背景連線，見 [EXTERNAL_DEPENDENCIES.md](EXTERNAL_DEPENDENCIES.md)。
 12. 執行前端的 Playwright e2e（`apps/web/e2e`）對地端伺服器。
 13. 把備份自動複製到 volume 之外的機制（目前由使用者手動 `docker compose cp`）。
-14. CI：在 fork 上為 `on-premises` 分支加上地端測試與映像檔建置的 workflow。
+14. ~~CI：在 fork 上為 `on-premises` 分支加上地端測試與映像檔建置的 workflow。~~ 已完成：`.github/workflows/onprem.yml`。
 
 ## 風險
 

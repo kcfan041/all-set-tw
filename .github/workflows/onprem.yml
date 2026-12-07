@@ -46,8 +46,12 @@ jobs:
         working-directory: onprem
         run: npm run typecheck
 
+      # runner 上的 /usr/bin/chromium 沒有 AppArmor 設定，在 Ubuntu 24.04 無法建立 sandbox；
+      # Google Chrome 的套件有，所以明確指定它，維持在 sandbox 啟用的狀態下測試。
       - name: On-prem tests
         working-directory: onprem
+        env:
+          ALLSET_TEST_BROWSER: /usr/bin/google-chrome
         run: npm test
 
       - name: Upstream tests on the local D1 layer
