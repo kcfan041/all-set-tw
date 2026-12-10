@@ -31,6 +31,10 @@ import { createHostHandler } from "./http/host";
 import type { Redactor } from "./logging/redact";
 import { createAssetsBinding } from "./platform/assets";
 import { BackfillStore } from "./platform/backfill";
+import {
+  isBalanceHistoryConnector,
+  rebuildDepositBalanceHistory,
+} from "./platform/balance-history";
 import { LocalDurableObjectNamespace } from "./platform/durable-objects";
 import {
   getPlatformMeta,
@@ -284,7 +288,23 @@ export async function createRuntime(
     VAPID_SUBJECT: config.vapidSubject,
     DEMO_MODE: config.demoMode ? "true" : undefined,
     ONPREM_AUTH: authority.verifier(),
-    ONPREM_BACKFILL: new BackfillStore(platformSqlite, log).binding(),
+    ONPREM_BACKFILL: new BackfillStore(
+      platformSqlite,
+      log,
+      async (connectorId) => {
+        if (!isBalanceHistoryConnector(connectorId)) return;
+        const result = await rebuildDepositBalanceHistory(
+          appSqlite,
+          database.asBinding(),
+          connectorId,
+        );
+        log({
+          event: "onprem_balance_history_rebuilt",
+          connectorId,
+          ...result,
+        });
+      },
+    ).binding(),
   } as unknown as Env;
 
   const megabankEgress = new LocalDurableObjectNamespace(

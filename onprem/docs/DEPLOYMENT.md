@@ -431,6 +431,15 @@ docker compose exec allset allset backfill request cathaybk --from 2019-01-01
 銀行不接受時會停在那一段，較新的資料照常寫入，`backfill status` 的 `history` 會顯示實際補到的日期
 （`coveredFrom`）與停止原因（`stopReason`）。補回來的舊交易在活動頁的月份選單裡可以直接選到。
 
+回補結案後，存款的淨值走勢會自動往回延伸到最早的交易。之前已經補過交易的話，執行一次：
+
+```bash
+docker compose exec allset allset backfill balances cathaybk
+```
+
+它用每筆交易的交易後餘額回推每日餘額；只要有一天對不上銀行的餘額就不寫入，並回報 `balance_mismatch`。
+更早的走勢只包含這個帳戶，其他帳戶在第一次同步以前沒有資料。
+
 - 請求只生效一次，資料寫入後自動結案；排程同步不受影響。`allset backfill cancel cathaybk` 可以取消。
 - 已經同步過的交易不會重複。
 - 信用卡帳單、外幣與貸款不在範圍內。

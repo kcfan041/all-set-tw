@@ -89,6 +89,8 @@ export class BackfillStore {
   constructor(
     private readonly db: SqliteDatabase,
     private readonly log: (entry: Record<string, unknown>) => void = () => {},
+    /** 請求結案後執行的後續工作（例如重算淨值走勢）；失敗只記錄，不影響已寫入的同步結果。 */
+    private readonly afterCompleted?: (connectorId: string) => Promise<void>,
   ) {}
 
   request(
@@ -194,7 +196,17 @@ export class BackfillStore {
         };
       },
       complete: async (connectorId: string, summary: BackfillSummary) => {
+        if (!this.pending(connectorId)) return;
         this.complete(connectorId, summary);
+        try {
+          await this.afterCompleted?.(connectorId);
+        } catch (error) {
+          this.log({
+            event: "onprem_backfill_followup_failed",
+            connectorId,
+            errorType: error instanceof Error ? error.name : "UNKNOWN_ERROR",
+          });
+        }
       },
     };
   }

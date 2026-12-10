@@ -22,7 +22,7 @@ import {
 } from "./backup";
 import { LocalBrowserBinding } from "./browser/binding";
 import { loadConfig, type OnPremConfig } from "./config";
-import { openSqliteDatabase } from "./d1/database";
+import { LocalD1Database, openSqliteDatabase } from "./d1/database";
 import {
   appliedMigrations,
   applyMigrations,
@@ -35,6 +35,11 @@ import {
   isBackfillConnector,
   isValidBackfillFrom,
 } from "./platform/backfill";
+import {
+  BALANCE_HISTORY_CONNECTORS,
+  isBalanceHistoryConnector,
+  rebuildDepositBalanceHistory,
+} from "./platform/balance-history";
 import { enforceUtcProcessTimezone } from "./platform/timezone";
 import {
   getPlatformMeta,
@@ -67,6 +72,7 @@ const USAGE = `ALL SET 地端管理工具
 
   backfill request <來源> [--from YYYY-MM-DD]
                                   下一次手動同步改抓近 1 年；加 --from 再往前補到該日（目前只有 cathaybk）
+  backfill balances <來源>        用已同步交易的餘額，把存款的淨值走勢往回延伸（目前只有 cathaybk）
   backfill status
   backfill cancel <來源>
 
@@ -394,6 +400,22 @@ async function run(args: string[]) {
     const [action, connectorId] = rest;
     if (historyFrom !== undefined && !isValidBackfillFrom(historyFrom))
       fail("--from 必須是 2000-01-01 之後、不晚於今天的日期（YYYY-MM-DD）。");
+    if (action === "balances") {
+      if (!connectorId || !isBalanceHistoryConnector(connectorId))
+        fail(`目前支援的來源：${BALANCE_HISTORY_CONNECTORS.join("、")}`);
+      const app = openApp(config);
+      try {
+        const result = await rebuildDepositBalanceHistory(
+          app,
+          new LocalD1Database(app).asBinding(),
+          connectorId,
+        );
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } finally {
+        app.close();
+      }
+      return;
+    }
     const platform = openPlatform(config);
     try {
       const store = new BackfillStore(platform);
@@ -418,7 +440,7 @@ async function run(args: string[]) {
               "同步完成後以 allset backfill status 確認筆數與最早日期。\n",
           );
         }
-      } else fail("用法：allset backfill request|status|cancel");
+      } else fail("用法：allset backfill request|status|cancel|balances");
     } finally {
       platform.close();
     }
