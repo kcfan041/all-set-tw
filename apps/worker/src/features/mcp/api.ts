@@ -87,6 +87,8 @@ const ENDPOINT_NOTES: Record<string, string> = {
     "移除單筆交易的手動分類，路徑同上。",
   "GET /activity/search":
     "搜尋活動。query：q（必填）、from?、to?（YYYY-MM-DD）、source?（all、bank、card、invoice、manual）、flow?（all、income、expense）、category?、cursor?。",
+  "GET /activity/earliest-month":
+    "最早有活動資料的月份（month，YYYY-MM；沒有資料時為 null）。",
   "GET /activity/invoice-mappings": `發票與交易的手動配對。${MONTH_RANGE}`,
   "PUT /activity/invoice-mappings/:invoiceId":
     "手動配對發票與交易。body 含 transactionId。選填 summaryPrefix 可為本次配對的賣方建立刷卡摘要前綴規則，限同日台幣刷卡支出高於發票金額。",

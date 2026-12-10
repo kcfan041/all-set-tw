@@ -1,5 +1,5 @@
 import type { ActivityItem } from "@taiwan-fin-hub/shared";
-import { infiniteQueryOptions } from "@tanstack/svelte-query";
+import { infiniteQueryOptions, queryOptions } from "@tanstack/svelte-query";
 import type { ApiClient } from "@/shared/api/client";
 import type { BankData } from "@/data/bank/types";
 import type { InvoiceSummaryRow } from "@/data/invoices/types";
@@ -37,3 +37,13 @@ export function activitySearchQuery(
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
 }
+
+/**
+ * 最早有活動資料的月份。key 以 `bank` 開頭，同步或手動記錄使銀行資料失效時會一起更新。
+ */
+export const activityEarliestMonthQuery = (getApi: () => ApiClient) =>
+  queryOptions({
+    queryKey: ["bank", "activity-earliest-month"] as const,
+    queryFn: () =>
+      getApi().get<{ month: string | null }>("/api/activity/earliest-month"),
+  });

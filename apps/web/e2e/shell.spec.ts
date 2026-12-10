@@ -30,6 +30,7 @@ test.beforeEach(async ({ page }) => {
     else if (path === "/api/investment-transactions") body = [];
     else if (path === "/api/invoices") body = [];
     else if (path === "/api/activity/invoice-mappings") body = [];
+    else if (path === "/api/activity/earliest-month") body = { month: null };
     else if (path === "/api/activity/invoice-matching-rules") body = [];
     else if (path === "/api/manual-assets") body = [];
     else if (path === "/api/exchange-rates") body = [];
@@ -386,4 +387,83 @@ test("manually maps, manages, and separates a same-day invoice transaction on mo
   await expect(page.getByText("已解除配對，兩筆活動將保持分開")).toBeVisible();
   await expect(page.getByText("合成發票商店").first()).toBeVisible();
   await expect(page.getByText("測試飲料店").first()).toBeVisible();
+});
+
+// 預期依據：月份選單列到最早有資料的月份；選到最近 6 個月以外時，
+// 重新載入以該月份結尾的 6 個月（後端單次區間上限為 12 個月）。資料皆為合成。
+test("activity month list reaches the earliest data and loads that period", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const monthKey = (back: number) => {
+    const now = new Date();
+    const date = new Date(now.getFullYear(), now.getMonth() - back, 15);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+  };
+  const oldMonth = monthKey(14);
+  const requestedRanges: string[] = [];
+  await page.route(isApiPath("/api/activity/earliest-month"), (route) =>
+    route.fulfill({ json: { month: oldMonth } }),
+  );
+  await page.route(isApiPath("/api/bank"), async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname !== "/api/bank") {
+      await route.fallback();
+      return;
+    }
+    const from = url.searchParams.get("from") ?? "";
+    const to = url.searchParams.get("to") ?? "";
+    requestedRanges.push(`${from}..${to}`);
+    const inRange = from <= oldMonth && oldMonth <= to;
+    await route.fulfill({
+      json: {
+        accounts: [
+          {
+            id: "account-1",
+            connectorId: "cathaybk",
+            sourceId: "account-source-1",
+            institutionName: "測試銀行",
+            accountName: "活期帳戶",
+            accountType: "checking",
+            currency: "TWD",
+          },
+        ],
+        transactions: inRange
+          ? [
+              {
+                id: "old-transaction",
+                connectorId: "cathaybk",
+                accountId: "account-1",
+                sourceId: "old-transaction",
+                postedDate: `${oldMonth}-07`,
+                amount: -1234,
+                currency: "TWD",
+                description: "合成舊交易",
+                status: "posted",
+                excludedFromCalculation: false,
+                classification: {
+                  categoryId: "other",
+                  label: "未分類",
+                  source: "fallback",
+                },
+              },
+            ]
+          : [],
+      },
+    });
+  });
+
+  await page.goto("/#/activity");
+  const select = page.getByLabel("選擇活動月份");
+  await expect(select.locator("option")).toHaveCount(15);
+  await expect(
+    page.getByRole("button", { name: "查看 合成舊交易 活動詳情" }),
+  ).toHaveCount(0);
+
+  await select.selectOption(oldMonth);
+  await expect(
+    page.getByRole("button", { name: "查看 合成舊交易 活動詳情" }).first(),
+  ).toBeVisible();
+  expect(requestedRanges.at(-1)).toBe(`${monthKey(19)}..${oldMonth}`);
+  expect(requestedRanges[0]).toBe(`${monthKey(5)}..${monthKey(0)}`);
 });

@@ -33,8 +33,17 @@ git remote -v
 | 根目錄的新檔案 | `Dockerfile`、`compose*.yaml`、`.env.example`、`.dockerignore`、`.github/workflows/onprem.yml`                                                                                                                   | 只有上游新增同名檔案時                                   |
 | `onprem/`      | 全部地端程式碼、測試、文件                                                                                                                                                                                       | 無                                                       |
 
+2026-12-10 起另有一組功能性修改（活動頁月份選單列到最早有資料的月份，與地端的歷史回補搭配）：
+`apps/web/src/features/activity/ActivityPage.svelte`、`apps/web/src/shared/date-range.ts`、
+`apps/web/src/data/activity/queries.ts`、`apps/web/e2e/shell.spec.ts`、
+`apps/worker/src/features/activity/{repository,route}.ts`、`apps/worker/src/features/mcp/api.ts`、
+`apps/worker/tests/features/activity/earliest-month.test.ts`、`docs/003-frontend-architecture.md`。
+其中 `ActivityPage.svelte` 上游改動頻繁，是最可能衝突的檔案；衝突時以上游為準，再把
+`activityRange`、`cashFlowMonths`、`months` 三處改回依 `activityWindowEnd` 與 `earliestMonth` 推導。
+這組修改與平台無關，適合提交給上游；提交前需要擁有者授權。
+
 沒有修改：根目錄 `package.json`、`package-lock.json`、`wrangler*.toml`、CI workflow、
-`scripts/`、前端、國泰以外的連接器。
+`scripts/`、國泰以外的連接器。
 
 隨時可以確認：
 

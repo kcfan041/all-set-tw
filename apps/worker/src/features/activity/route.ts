@@ -16,6 +16,7 @@ import { validationHook } from "../../platform/validation";
 import { activitySearchCursorSchema, searchActivity } from "./search-service";
 import {
   deleteInvoiceMatchingRule,
+  findEarliestActivityMonth,
   listInvoiceMatchingRules,
   listInvoiceTransactionPreferences,
 } from "./repository";
@@ -46,6 +47,10 @@ function registerActivityRoutes(api: Hono<AppBindings>) {
         c.env.DB,
       )) satisfies InvoiceMatchingRule[],
     ),
+  );
+  // 前端用來決定月份選單能往回列到哪個月。
+  api.get("/activity/earliest-month", async (c) =>
+    c.json({ month: await findEarliestActivityMonth(c.env.DB) }),
   );
   api.delete("/activity/invoice-matching-rules/:id", async (c) => {
     await deleteInvoiceMatchingRule(c.env.DB, c.req.param("id"));

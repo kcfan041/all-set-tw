@@ -32,6 +32,7 @@
   import TabsList from "@/shared/ui/TabsList.svelte";
   import TabsTrigger from "@/shared/ui/TabsTrigger.svelte";
   import {
+    activityEarliestMonthQuery,
     activitySearchQuery,
     type ActivitySearchPage,
   } from "@/data/activity/queries";
@@ -110,7 +111,12 @@
     formatNumber,
     rateMap,
   } from "@/shared/format/financial";
-  import { recentMonthRange, recentMonthKeys } from "@/shared/date-range";
+  import {
+    monthKeysBetween,
+    monthKeysEndingAt,
+    monthRangeEndingAt,
+    recentMonthKeys,
+  } from "@/shared/date-range";
   let { api }: { api: ApiClient } = $props();
   const initialSelectedMonth = currentActivityMonthKey();
   // Keep API ranges and month options anchored to the same Taipei month key.
@@ -118,7 +124,16 @@
     `${initialSelectedMonth}-15T12:00:00+08:00`,
   );
   let selectedMonth = $state(initialSelectedMonth);
-  const activityRange = recentMonthRange(6, activityMonthAnchor);
+  const recentMonths = recentMonthKeys(6, activityMonthAnchor);
+  const earliestMonth = createQuery(() =>
+    activityEarliestMonthQuery(() => api),
+  );
+  // 一次載入連續 6 個月。選到最近 6 個月以外的月份時，改載入以該月份結尾的 6 個月，
+  // 配對、趨勢與分類卡都以載入的這段為範圍。
+  const activityWindowEnd = $derived(
+    recentMonths.includes(selectedMonth) ? initialSelectedMonth : selectedMonth,
+  );
+  const activityRange = $derived(monthRangeEndingAt(activityWindowEnd, 6));
   const bank = createQuery(() => bankRangeQuery(() => api, activityRange));
   const invoices = createQuery(() =>
     invoicesRangeQuery(() => api, activityRange),
@@ -511,8 +526,16 @@
   const detailInvoice = createQuery(() =>
     invoiceDetailQuery(() => api, detailInvoiceId),
   );
-  const cashFlowMonths = recentMonthKeys(6, activityMonthAnchor);
-  const months = [...cashFlowMonths].reverse();
+  const cashFlowMonths = $derived(monthKeysEndingAt(activityWindowEnd, 6));
+  // 月份選單從最早有資料的月份列到本月；還沒查到或查詢失敗時維持最近 6 個月。
+  const months = $derived.by(() => {
+    const earliest = earliestMonth.data?.month;
+    const from =
+      typeof earliest === "string" && earliest < recentMonths[0]!
+        ? earliest
+        : recentMonths[0]!;
+    return monthKeysBetween(from, initialSelectedMonth).reverse();
+  });
   const monthlyCalculatedItems = $derived(
     rawItems.filter(
       (item) =>
@@ -552,7 +575,12 @@
     activityFlowTotalTwd(monthlyCalculatedItems, "expense", rateValues),
   );
   const currentMonth = currentActivityMonthKey();
-  const selectedMonthLabel = $derived(`${Number(selectedMonth.slice(5))} 月`);
+  // 今年的月份只顯示月；往回看到其他年份時加上年，避免與今年同一個月混淆。
+  const selectedMonthLabel = $derived(
+    selectedMonth.slice(0, 4) === currentMonth.slice(0, 4)
+      ? `${Number(selectedMonth.slice(5))} 月`
+      : `${selectedMonth.slice(0, 4)} 年 ${Number(selectedMonth.slice(5))} 月`,
+  );
   const cashFlow = $derived(
     cashFlowMonths.map((month) => {
       const items = rawItems.filter(

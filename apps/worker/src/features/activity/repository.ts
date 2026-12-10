@@ -244,3 +244,31 @@ export function deleteInvoiceMatchingRule(db: D1Database, id: string) {
     .where(eq(invoiceMatchingRules.id, id))
     .run();
 }
+
+const MONTH_KEY = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/**
+ * 活動頁能往回瀏覽到的最早月份（`YYYY-MM`，台灣日期）：銀行與信用卡交易、發票、投資成交中
+ * 最早的一筆。日期的算法與各自的月份區間查詢相同；沒有資料或日期無法辨識時為 null。
+ */
+export async function findEarliestActivityMonth(db: D1Database) {
+  const row = await db
+    .prepare(
+      `SELECT MIN(day) AS day FROM (
+         SELECT MIN(CASE WHEN length(authorized_at) > 10
+           THEN COALESCE(date(authorized_at, '+8 hours'), substr(authorized_at, 1, 10))
+           ELSE substr(COALESCE(authorized_at, posted_date), 1, 10) END) AS day
+         FROM bank_transactions
+         UNION ALL
+         SELECT MIN(CASE WHEN length(invoice_date) > 10
+           THEN COALESCE(date(invoice_date, '+8 hours'), substr(invoice_date, 1, 10))
+           ELSE invoice_date END) AS day
+         FROM invoices
+         UNION ALL
+         SELECT MIN(effective_date) AS day FROM investment_transactions
+       ) WHERE day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-*'`,
+    )
+    .first<{ day: string | null }>();
+  const month = row?.day?.slice(0, 7);
+  return month && MONTH_KEY.test(month) ? month : null;
+}
