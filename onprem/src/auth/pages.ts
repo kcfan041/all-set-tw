@@ -207,8 +207,17 @@ ${
 <option value="90">90 天</option>
 <option value="30">30 天</option>
 <option value="365">1 年</option>
-<option value="0">不過期</option>
+<option value="0">不過期（僅限唯讀權杖）</option>
 </select>
+<label for="token-password">目前的密碼</label>
+<input id="token-password" name="current_password" type="password" autocomplete="current-password" required>
+${
+  input.twoFactorEnabled
+    ? `<label for="token-code">驗證碼（或備援碼）</label>
+<input id="token-code" name="code" type="text" autocomplete="one-time-code" required maxlength="20">`
+    : ""
+}
+<p class="hint">權杖是不經過登入流程的長期憑證，建立前需要再確認一次身分。</p>
 <button type="submit">建立權杖</button>
 </form>
 </div>
@@ -237,7 +246,8 @@ ${
 <input id="password" name="password" type="password" autocomplete="new-password" required>
 <label for="confirm">再次輸入新密碼</label>
 <input id="confirm" name="confirm" type="password" autocomplete="new-password" required>
-<p class="hint">變更後所有瀏覽器都會被登出；API 權杖不受影響。</p>
+<label><input type="checkbox" name="keep_credentials"> 保留既有的存取權杖與已授權的應用程式</label>
+<p class="hint">變更後所有瀏覽器都會被登出，既有的存取權杖與 OAuth 授權也會一併撤銷（它們可能是在密碼外洩期間建立的）。只有在確定它們都是你自己建立的時候才勾選保留。</p>
 <button type="submit">變更密碼</button>
 </form>`,
     { wide: true },

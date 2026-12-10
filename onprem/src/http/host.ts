@@ -53,6 +53,11 @@ export type HostDependencies = {
   oauth?: OAuthStore;
   /** 是否允許從 loopback 以外的主機名稱使用 MCP 與 OAuth。預設關閉。 */
   mcpRemoteEnabled: boolean;
+  /**
+   * loopback 以外、仍視為「本機」的連線來源。在容器內，從主機 127.0.0.1 連到已發佈的 port
+   * 時，來源位址是容器的預設閘道，不是 loopback。
+   */
+  mcpLocalPeers?: ReadonlySet<string>;
   /** 登入雙重驗證（TOTP 與備援碼）。 */
   twoFactor?: TwoFactorStore;
   log?: (event: Record<string, unknown>) => void;
@@ -124,12 +129,50 @@ function parseCookies(header: string | null) {
 }
 
 /** 只接受站內相對路徑，避免登入後被導向外部網站。 */
+const NEXT_BASE = "http://next.invalid";
+
+/**
+ * 登入後要回到的位置：只接受這個站台內的路徑。
+ * 瀏覽器會忽略 URL 裡的 Tab 與換行、並把反斜線當成斜線，所以 `/\t/evil.example`
+ * 會被解讀成 `//evil.example`；因此含控制字元或反斜線的一律拒絕，
+ * 其餘的實際解析一次，確認沒有離開原本的來源，再用解析後的結果。
+ */
 export function safeNextPath(value: string | null | undefined) {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/";
-  if (value.includes("\\") || /[\r\n]/.test(value)) return "/";
-  if (value.startsWith("/onprem/login") || value.startsWith("/onprem/setup"))
+  if (!value || !value.startsWith("/")) return "/";
+  // oxlint-disable-next-line no-control-regex
+  if (/[\\\u0000-\u001f\u007f]/.test(value)) return "/";
+  let parsed: URL;
+  try {
+    parsed = new URL(value, NEXT_BASE);
+  } catch {
     return "/";
-  return value;
+  }
+  if (parsed.origin !== NEXT_BASE) return "/";
+  const next = parsed.pathname + parsed.search + parsed.hash;
+  if (!next.startsWith("/") || next.startsWith("//")) return "/";
+  if (next.startsWith("/onprem/login") || next.startsWith("/onprem/setup"))
+    return "/";
+  return next;
+}
+
+/** 經過代理伺服器的請求會帶的標頭；有任何一個就不是直接來自本機的連線。 */
+const PROXY_HEADERS = [
+  "Forwarded",
+  "X-Forwarded-For",
+  "X-Forwarded-Host",
+  "X-Forwarded-Proto",
+  "X-Real-IP",
+  "Via",
+];
+
+function normalizeAddress(address: string | undefined) {
+  if (!address) return undefined;
+  const lower = address.toLowerCase();
+  return lower.startsWith("::ffff:") ? lower.slice(7) : lower;
+}
+
+function isLoopbackAddress(address: string) {
+  return address === "::1" || /^127\.\d+\.\d+\.\d+$/.test(address);
 }
 
 function safeEqual(left: string, right: string) {
@@ -508,8 +551,16 @@ export function createHostHandler(deps: HostDependencies) {
           400,
         );
       deps.log?.({ event: "onprem_two_factor_enabled" });
+      // 其他瀏覽器是只用密碼登入的；既有的權杖與授權不經過第二步驟。
+      deps.auth.deleteOtherSessions(user.id, sessionToken(request));
+      const revoked =
+        form.get("keep_credentials") === "on"
+          ? undefined
+          : revokeIssuedCredentials(user.id);
       return render({
-        notice: "雙重驗證已啟用。",
+        notice: revoked
+          ? `雙重驗證已啟用。其他瀏覽器已登出；已撤銷 ${revoked.tokens} 組存取權杖與 ${revoked.grants} 個應用程式授權。`
+          : "雙重驗證已啟用。其他瀏覽器已登出；既有的存取權杖與應用程式授權依你的選擇保留。",
         newBackupCodes: codes,
       });
     }
@@ -542,6 +593,37 @@ export function createHostHandler(deps: HostDependencies) {
     return redirect("/onprem/login", {
       "Set-Cookie": sessionCookie(request, "", 0),
     });
+  }
+
+  /**
+   * 憑證變更（改密碼、啟用雙重驗證）之後，先前發出的長期憑證不再可信：
+   * 它們可能是在帳號被盜用期間建立的，而且不經過登入流程。
+   */
+  function revokeIssuedCredentials(userId: string) {
+    const tokens = deps.auth.revokeAllApiTokens(userId);
+    const grants = deps.oauth?.revokeAllUserGrants(userId) ?? 0;
+    deps.log?.({ event: "onprem_credentials_revoked", tokens, grants });
+    return { tokens, grants };
+  }
+
+  /** 敏感操作前重新確認身分：密碼，啟用雙重驗證時再加上驗證碼。 */
+  function reauthenticate(
+    user: { id: string; username: string },
+    form: { get(name: string): string | null },
+  ): string | undefined {
+    if (
+      !deps.auth.checkPassword(
+        user.username,
+        form.get("current_password") ?? "",
+      )
+    )
+      return "目前的密碼不正確。";
+    if (
+      deps.twoFactor?.isEnabled(user.id) &&
+      !deps.twoFactor.verify(user.id, form.get("code") ?? "")
+    )
+      return "驗證碼不正確，或已經使用過。";
+    return undefined;
   }
 
   async function handleAccount(request: Request, pathname: string) {
@@ -592,6 +674,15 @@ export function createHostHandler(deps: HostDependencies) {
         Number.isFinite(days) && days > 0
           ? Date.now() + Math.min(days, 3650) * 86_400_000
           : null;
+      // 能寫入或觸發銀行登入的權杖一定要有期限；不過期只開放給唯讀權杖。
+      if (expiresAt === null && scopes.length > 0)
+        return render(
+          { error: "含「同步」或「寫入」權限的權杖必須設定有效期限。" },
+          400,
+        );
+      // 已登入的瀏覽器不足以建立長期憑證：再確認一次身分。
+      const problem = reauthenticate(user, form);
+      if (problem) return render({ error: problem }, 403);
       const created = deps.auth.createApiToken(
         user.id,
         name,
@@ -629,6 +720,8 @@ export function createHostHandler(deps: HostDependencies) {
         return render({ error: "兩次輸入的新密碼不一致。" }, 400);
       deps.auth.setPassword(user.id, password);
       deps.log?.({ event: "onprem_password_changed" });
+      if (form.get("keep_credentials") !== "on")
+        revokeIssuedCredentials(user.id);
       const token = deps.auth.createSession(
         user.id,
         deps.sessionTtlMs,
@@ -738,17 +831,25 @@ export function createHostHandler(deps: HostDependencies) {
     const isOAuthPath =
       pathname.startsWith("/onprem/oauth/") ||
       pathname.startsWith("/.well-known/oauth-");
-    // 遠端 MCP 存取預設關閉：只有 loopback 可以使用 MCP 與它的授權端點。
-    if (
-      (isMcpPath || isOAuthPath) &&
-      !deps.mcpRemoteEnabled &&
-      !LOOPBACK_HOSTNAMES.has(url.hostname.toLowerCase())
-    )
-      return apiError(
-        403,
-        "UNAUTHORIZED",
-        "Remote MCP access is disabled on this deployment (ALLSET_MCP_REMOTE_ENABLED=false).",
-      );
+    // 遠端 MCP 存取預設關閉：只有本機可以使用 MCP 與它的授權端點。
+    // Host 標頭由用戶端決定，不能單獨當作依據（反向代理也常把它改寫成 127.0.0.1），
+    // 所以同時要求：連線來源是本機、而且請求沒有經過代理伺服器。
+    if ((isMcpPath || isOAuthPath) && !deps.mcpRemoteEnabled) {
+      const peer = normalizeAddress(info.remoteAddress);
+      const local =
+        LOOPBACK_HOSTNAMES.has(url.hostname.toLowerCase()) &&
+        peer !== undefined &&
+        (isLoopbackAddress(peer) || deps.mcpLocalPeers?.has(peer) === true) &&
+        !PROXY_HEADERS.some((name) => request.headers.has(name));
+      if (!local) {
+        deps.log?.({ event: "onprem_remote_mcp_rejected" });
+        return apiError(
+          403,
+          "UNAUTHORIZED",
+          "Remote MCP access is disabled on this deployment (ALLSET_MCP_REMOTE_ENABLED=false).",
+        );
+      }
+    }
     if (isOAuthPath) {
       const handled =
         deps.mcpEnabled && oauth ? await oauth.handle(request, url) : undefined;

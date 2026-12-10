@@ -93,11 +93,11 @@ docker compose up -d
 | `AI_ALLOW_FINANCIAL_DATA`                 | `false`       | 是否允許把交易資料送給模型做分類                                             |
 | `AI_MAX_TOKENS_PARAMETER`                 | `max_tokens`  | 部分模型需要 `max_completion_tokens`                                         |
 | `AI_CLOUDFLARE_ACCOUNT_ID`                | 無            | `AI_PROVIDER=cloudflare` 時需要                                              |
-| `TZ`                                      | `Asia/Taipei` | 時區（影響每日備份時間與系統時間）                                           |
+| `ALLSET_TIMEZONE`                         | `Asia/Taipei` | 你的時區：每日備份的時間、瀏覽器看到的時區。舊名稱 `TZ` 仍接受               |
 | `ALLSET_SCHEDULER_ENABLED`                | `true`        | 排程同步                                                                     |
 | `ALLSET_SCHEDULER_INTERVAL_MINUTES`       | `10`          | 排程檢查間隔                                                                 |
 | `ALLSET_BACKUP_ENABLED`                   | `true`        | 每日自動備份                                                                 |
-| `ALLSET_BACKUP_HOUR`                      | `4`           | 每日備份的時間（時區依 `TZ`）                                                |
+| `ALLSET_BACKUP_HOUR`                      | `4`           | 每日備份的時間（時區依 `ALLSET_TIMEZONE`）                                   |
 | `ALLSET_BACKUP_RETENTION_DAYS`            | `7`           | 自動備份保留天數                                                             |
 | `ALLSET_AUTO_MIGRATE`                     | `true`        | 啟動時自動套用資料庫 migration                                               |
 | `ALLSET_BROWSER_ENABLED`                  | `true`        | 內建 Chromium                                                                |
@@ -111,8 +111,10 @@ docker compose up -d
 | `ALLSET_MEMORY_LIMIT`／`ALLSET_CPU_LIMIT` | `2g`／`2`     | 容器資源上限                                                                 |
 | `ALLSET_SHUTDOWN_GRACE_SECONDS`           | `25`          | 關機時等待進行中同步的秒數                                                   |
 
-時區說明：上游以固定的 UTC+8 計算「台灣的今天」與排程時間，這不受 `TZ` 影響。`TZ` 影響的是
-每日備份的執行時間。預設值 `Asia/Taipei` 適合台灣使用者。
+時區說明：伺服器行程固定跑在 UTC，不論你怎麼設定。上游是為 Cloudflare Workers 寫的，
+那裡的行程時區就是 UTC；行程若跑在其他時區，集保與電子發票的日期會偏一天
+（見 [ADR 0004](adr/0004-process-timezone-utc.md)）。`ALLSET_TIMEZONE` 只決定每日備份的時間，
+以及銀行網站在瀏覽器裡看到的時區。
 
 ## AI 功能
 
@@ -120,8 +122,13 @@ AI 有兩個用途，預設都關閉：
 
 | 用途                       | 傳送的資料                           | 關閉時                                   |
 | -------------------------- | ------------------------------------ | ---------------------------------------- |
-| 辨識銀行登入頁的圖形驗證碼 | 只有驗證碼圖片                       | 需要驗證碼的銀行，同步時在網頁上手動輸入 |
+| 辨識銀行登入頁的圖形驗證碼 | 只有驗證碼圖片                       | 需要驗證碼的銀行只能手動同步（見下方）   |
 | 交易自動分類               | 交易摘要、金額、幣別、發票賣方與品項 | 自動分類暫停；可以手動分類或使用分類規則 |
+
+**AI 關閉時，需要驗證碼的銀行不會自動同步。** 排程同步沒有人可以輸入驗證碼，所以這些來源每一輪都會停在
+「需要輸入驗證碼」，資料不會更新，直到你在網頁上手動同步並輸入驗證碼。啟動日誌會以
+`onprem_captcha_manual_only` 列出受影響的來源。要讓它們自動同步，必須設定一個能辨識圖片的模型
+（下面兩種方式之一）；不需要驗證碼的來源不受影響。
 
 ### 使用本機模型（Ollama，資料不離開主機）
 
@@ -204,6 +211,8 @@ claude mcp add --transport http all-set http://localhost:8787/mcp
 
 1. 登入後開啟 <http://localhost:8787/onprem/account>，建立存取權杖。預設只有讀取權限；
    需要讓 AI 助理觸發同步或修改資料時，再勾選對應的權限。權杖只顯示一次。
+   建立時要再輸入一次密碼（啟用雙重驗證時還要驗證碼）；含「同步」或「寫入」權限的權杖必須設定有效期限，
+   只有唯讀權杖可以不過期。
 2. 在用戶端設定時帶上 `Authorization` 標頭。
 
 Claude Code：
@@ -321,8 +330,9 @@ docker compose exec allset allset admin disable-2fa <帳號>
 
 ### 注意
 
-- 存取權杖與已授權的 OAuth 應用程式不受雙重驗證影響（它們本身就是另一種憑證）。
-  啟用雙重驗證後，若擔心先前發出的權杖，請到帳號頁逐一檢視或撤銷。
+- 存取權杖與已授權的 OAuth 應用程式不經過登入的第二步驟（它們本身就是另一種憑證）。
+  因此啟用雙重驗證時，其他瀏覽器會被登出，既有的權杖與授權預設一併撤銷；確定它們都是你自己建立的，
+  可以在啟用時勾選保留。變更密碼時也是同樣的處理。
 - 驗證器的密鑰以加密金鑰保護。如果你走過「金鑰遺失」流程換了新的加密金鑰，
   原本的驗證器會失效，需要以上面的指令停用後重新設定。
 - 尚未以實體手機上的驗證器 App 實測掃描；QR code 的內容是標準格式，預期可用。
@@ -484,15 +494,33 @@ docker compose up -d
 
 ## 版本回退
 
-資料庫 migration 只會往前，沒有反向的 migration。回退到舊版程式碼時，資料庫也必須回到當時的狀態：
+回退需要兩樣東西：**升級前的映像檔**與**升級前的資料庫**。
+
+映像檔：從舊的 commit 重新建置不保證得到相同的映像檔（系統套件與 Chromium 會是建置當下的版本），
+所以升級前先把目前的映像檔另外標記起來：
 
 ```bash
-docker compose stop allset
-git checkout <舊版的 commit>
-docker compose build
-docker compose run --rm allset allset restore <升級前的備份名稱>
-docker compose up -d
+# 升級前
+docker tag all-set-tw-onprem:local all-set-tw-onprem:before-$(date +%Y%m%d)
+docker compose exec allset allset backup before-upgrade
 ```
+
+資料庫：migration 只會往前，沒有反向的 migration。回退到舊版程式時，資料庫也必須回到當時的狀態。
+
+```bash
+# 回退
+docker compose stop allset
+ALLSET_IMAGE_TAG=before-20261210 docker compose run --rm --no-deps allset allset restore <升級前的備份名稱>
+ALLSET_IMAGE_TAG=before-20261210 docker compose up -d --no-build
+```
+
+確定要停留在舊版時，把 `ALLSET_IMAGE_TAG` 寫進 `.env`。沒有保留舊映像檔時，才退而求其次從舊的 commit 重新建置
+（`git checkout <commit> && docker compose build`）。
+
+需要同一個 commit 每次都建出相同系統套件的映像檔時，可以在建置時固定套件來源的時間點：
+`ALLSET_DEBIAN_SNAPSHOT=20261201T000000Z docker compose build`。這會停在那個時間點的 Chromium，
+不會再取得安全更新，只適合用來重現舊版，不建議當成日常設定。映像檔內的 `/usr/share/allset-packages.txt`
+記錄實際安裝的套件版本。這個選項尚未實際建置驗證。
 
 若升級過程套用了 migration，`backups/` 內的 `pre-migration-<時間>.sqlite` 就是升級前的 `app.sqlite`。
 它是單一檔案而不是完整的備份目錄，還原方式是停止服務後直接覆蓋：

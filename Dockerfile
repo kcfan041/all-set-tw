@@ -60,6 +60,20 @@ FROM ${NODE_IMAGE} AS rootfs
 # 需要 Noto 的字形時以 --build-arg CJK_FONT_PACKAGE=fonts-noto-cjk 建置（多約 85 MB）。
 ARG CJK_FONT_PACKAGE=fonts-wqy-microhei
 
+# 可重現的建置（選用）：指定 snapshot.debian.org 的時間戳（例如 20261201T000000Z）時，
+# 系統套件固定在那個時間點的版本，同一個 commit 重新建置會得到相同的 Chromium。
+# 預設不指定：每次建置取得當下最新的安全更新。映像檔內的 /usr/share/allset-packages.txt
+# 記錄實際安裝的版本。
+ARG DEBIAN_SNAPSHOT=
+RUN if [ -n "${DEBIAN_SNAPSHOT}" ]; then \
+      printf '%s\n' \
+        "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT} bookworm main" \
+        "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT} bookworm-updates main" \
+        "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT} bookworm-security main" \
+        > /etc/apt/sources.list \
+   && rm -f /etc/apt/sources.list.d/debian.sources; \
+    fi
+
 # chromium：需要瀏覽器的銀行連接器（取代 Cloudflare Browser Rendering）。
 # tini：回收 Chromium 的子程序。
 # 安裝後移除用不到的檔案（這個階段最後會被壓成單一層，所以刪除是有效的）：
@@ -74,6 +88,7 @@ RUN apt-get update \
       "${CJK_FONT_PACKAGE}" \
       tini \
       tzdata \
+ && dpkg-query -W -f='${Package} ${Version}\n' > /usr/share/allset-packages.txt \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /var/log/apt /var/log/dpkg.log \
  && find /usr/share/doc -type f ! -name copyright -delete \
  && find /usr/share/doc -type d -empty -delete \
@@ -110,7 +125,7 @@ ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8787 \
-    TZ=Asia/Taipei \
+    TZ=UTC \
     ALLSET_DATA_DIR=/data \
     ALLSET_SECRETS_DIR=/secrets \
     ALLSET_BROWSER_EXECUTABLE=/usr/bin/chromium

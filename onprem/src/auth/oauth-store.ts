@@ -459,6 +459,17 @@ export class OAuthStore {
     }));
   }
 
+  /** 撤銷這個使用者全部的 OAuth 授權；回傳撤銷的數量。 */
+  revokeAllUserGrants(userId: string) {
+    const grants = this.db
+      .prepare(
+        "SELECT id FROM oauth_grants WHERE user_id = ? AND revoked_at IS NULL",
+      )
+      .all(userId) as { id: string }[];
+    for (const grant of grants) this.revokeGrant(grant.id);
+    return grants.length;
+  }
+
   revokeUserGrant(userId: string, grantId: string) {
     const owned = this.db
       .prepare("SELECT 1 FROM oauth_grants WHERE id = ? AND user_id = ?")

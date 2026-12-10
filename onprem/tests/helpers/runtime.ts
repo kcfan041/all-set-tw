@@ -44,7 +44,15 @@ export function testEnvironment(
 export async function startTestRuntime(overrides: Environment = {}) {
   const temporary = temporaryDirectory();
   const environment = testEnvironment(temporary.directory, overrides);
-  const runtime = await createRuntime(loadConfig(environment), { environment });
+  const created = await createRuntime(loadConfig(environment), { environment });
+  // 測試直接呼叫 handler，沒有真的 TCP 連線；預設視為從本機連入。
+  const runtime = {
+    ...created,
+    handler: (
+      request: Request,
+      info: { remoteAddress?: string } = { remoteAddress: LOCAL_PEER },
+    ) => created.handler(request, info),
+  };
   return {
     runtime,
     environment,
@@ -57,6 +65,7 @@ export async function startTestRuntime(overrides: Environment = {}) {
 }
 
 export const ORIGIN = "http://localhost:8787";
+export const LOCAL_PEER = "127.0.0.1";
 
 /** 模擬瀏覽器：保存 Cookie，並在寫入請求附上同源的 Origin。 */
 export class TestClient {

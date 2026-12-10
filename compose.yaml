@@ -12,13 +12,15 @@ name: all-set
 
 services:
   allset:
-    image: all-set-tw-onprem:local
+    # 升級前把目前的映像檔另外標記起來，回滾時以 ALLSET_IMAGE_TAG 指回去（見 DEPLOYMENT.md「回滾」）。
+    image: all-set-tw-onprem:${ALLSET_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile
       args:
         ALLSET_BUILD_COMMIT: ${ALLSET_BUILD_COMMIT:-unknown}
         ALLSET_BUILD_UPSTREAM_VERSION: ${ALLSET_BUILD_UPSTREAM_VERSION:-unknown}
+        DEBIAN_SNAPSHOT: ${ALLSET_DEBIAN_SNAPSHOT:-}
     restart: unless-stopped
 
     # 預設只綁定本機 loopback：同一台電腦以外的裝置連不到。
@@ -31,7 +33,12 @@ services:
       - path: .env
         required: false
     environment:
-      TZ: ${TZ:-Asia/Taipei}
+      # 行程一律跑在 UTC（上游以此為前提，否則集保與電子發票的日期會偏一天）。
+      # 你的時區用 ALLSET_TIMEZONE 設定，只影響每日備份的時間與瀏覽器看到的時區。
+      TZ: UTC
+      ALLSET_TIMEZONE: ${ALLSET_TIMEZONE:-${TZ:-Asia/Taipei}}
+      # 「金鑰遺失」流程用：可以在 .env 設定，也可以在指令前面加上這個變數。
+      ALLSET_ACCEPT_NEW_ENCRYPTION_KEY: ${ALLSET_ACCEPT_NEW_ENCRYPTION_KEY:-false}
 
     volumes:
       # 金融資料與加密金鑰分屬不同 volume：備份或搬移資料時不會連同金鑰帶走。

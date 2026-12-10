@@ -1,2 +1,6 @@
 e2e/.state/
 e2e/.results/
+# 在 onprem/ 下直接執行時的預設資料位置（資料庫、備份、加密金鑰、首次設定權杖）。
+data/
+secrets/
+backups/

@@ -10,6 +10,8 @@ export default defineConfig({
     },
   },
   test: {
+    // 與正式執行相同：行程時區固定為 UTC（見 src/platform/timezone.ts）。
+    env: { TZ: "UTC" },
     include: ["tests/**/*.test.ts"],
     testTimeout: 30_000,
     hookTimeout: 30_000,

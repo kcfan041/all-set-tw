@@ -27,20 +27,20 @@ git remote -v
 
 地端的修改分三類，只有第一類會與上游的檔案重疊：
 
-| 類別           | 檔案                                                                                           | 與上游衝突的機會       |
-| -------------- | ---------------------------------------------------------------------------------------------- | ---------------------- |
-| 修改上游檔案   | `apps/worker/src/middleware/access.ts`（+8 −2）、`apps/worker/src/platform/env.ts`（+6）       | 低：兩個小而穩定的檔案 |
-| 根目錄的新檔案 | `Dockerfile`、`compose*.yaml`、`.env.example`、`.dockerignore`、`.github/workflows/onprem.yml` | 只有上游新增同名檔案時 |
-| `onprem/`      | 全部地端程式碼、測試、文件                                                                     | 無                     |
+| 類別           | 檔案                                                                                                                    | 與上游衝突的機會                                        |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| 修改上游檔案   | `apps/worker/src/middleware/access.ts`（+8 −2）、`apps/worker/src/platform/env.ts`（+6）、`.gitignore`（結尾附加 9 行） | 低：兩個小而穩定的檔案，加上只在結尾附加的 `.gitignore` |
+| 根目錄的新檔案 | `Dockerfile`、`compose*.yaml`、`.env.example`、`.dockerignore`、`.github/workflows/onprem.yml`                          | 只有上游新增同名檔案時                                  |
+| `onprem/`      | 全部地端程式碼、測試、文件                                                                                              | 無                                                      |
 
-沒有修改：根目錄 `package.json`、`package-lock.json`、`wrangler*.toml`、`.gitignore`、CI workflow、
+沒有修改：根目錄 `package.json`、`package-lock.json`、`wrangler*.toml`、CI workflow、
 `scripts/`、前端、任何連接器。
 
 隨時可以確認：
 
 ```bash
 git diff --stat main..on-premises -- . ':!onprem' ':!Dockerfile' ':!compose*.yaml' ':!.env.example' ':!.dockerignore' ':!.github/workflows/onprem.yml'
-# 應該只列出 access.ts 與 env.ts
+# 應該只列出 access.ts、env.ts 與 .gitignore
 ```
 
 ## 更新流程

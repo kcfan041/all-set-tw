@@ -19,7 +19,12 @@ services:
       - path: .env.dev
         required: false
     environment:
-      TZ: ${TZ:-Asia/Taipei}
+      # 行程一律跑在 UTC（上游以此為前提，否則集保與電子發票的日期會偏一天）。
+      # 你的時區用 ALLSET_TIMEZONE 設定，只影響每日備份的時間與瀏覽器看到的時區。
+      TZ: UTC
+      ALLSET_TIMEZONE: ${ALLSET_TIMEZONE:-${TZ:-Asia/Taipei}}
+      # 「金鑰遺失」流程用：可以在 .env 設定，也可以在指令前面加上這個變數。
+      ALLSET_ACCEPT_NEW_ENCRYPTION_KEY: ${ALLSET_ACCEPT_NEW_ENCRYPTION_KEY:-false}
       # 開發環境不自動同步，避免誤連外部服務。
       ALLSET_SCHEDULER_ENABLED: ${ALLSET_SCHEDULER_ENABLED:-false}
       ALLSET_BACKUP_ENABLED: "false"

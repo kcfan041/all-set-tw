@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { ConfigError, loadConfig } from "./config";
 import { MigrationError } from "./d1/migrations";
 import { installRedactedConsole, Redactor } from "./logging/redact";
+import { enforceUtcProcessTimezone } from "./platform/timezone";
 import { createRuntime, PendingMigrationsError } from "./runtime";
 import {
   EncryptionKeyMismatchError,
@@ -30,8 +31,8 @@ async function main() {
 
   const bundleDirectory = path.dirname(fileURLToPath(import.meta.url));
   const config = loadConfig(process.env, { bundleDirectory });
-  // 上游以明確的 UTC+8 計算台灣日期；TZ 只影響排程備份時間與系統函式。
-  process.env.TZ = config.timezone;
+  // 行程一律跑在 UTC（上游以此為前提）；使用者的時區已經讀進 config.timezone。
+  enforceUtcProcessTimezone();
 
   const runtime = await createRuntime(config, {
     redactor,

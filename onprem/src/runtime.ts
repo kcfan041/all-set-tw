@@ -1,6 +1,8 @@
 // 地端 Runtime 的 Composition Root：把 Cloudflare bindings 的本機實作組成上游 Worker
 // 需要的 Env，並把 Worker 的三個入口（fetch／scheduled／queue）接到 HTTP 伺服器、
 // 本機排程器與持久化 Queue。上游的業務邏輯與銀行連接器原封不動。
+import { detectLocalPeers } from "./platform/local-peers";
+import { enforceUtcProcessTimezone } from "./platform/timezone";
 import type Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import worker, {
@@ -21,6 +23,7 @@ import {
   pruneAutomaticBackups,
 } from "./backup";
 import { LocalBrowserBinding } from "./browser/binding";
+import { connectorList } from "../../shared/connector-catalog";
 import type { Environment, OnPremConfig } from "./config";
 import { LocalD1Database, openSqliteDatabase } from "./d1/database";
 import { applyMigrations, pendingMigrations } from "./d1/migrations";
@@ -123,6 +126,35 @@ function localDateParts(now: Date, timeZone: string) {
 
 export type Runtime = Awaited<ReturnType<typeof createRuntime>>;
 
+/**
+ * 已設定、登入需要驗證碼、但目前沒有 AI 可以辨識的資料來源。
+ * 這些來源的排程同步每次都會停在「需要使用者輸入驗證碼」。
+ */
+export function captchaConnectorsWithoutRecognition(
+  db: SqliteDatabase,
+  config: OnPremConfig,
+): string[] {
+  if (config.ai.provider !== "disabled" && config.ai.captchaEnabled) return [];
+  try {
+    const configured = new Set(
+      (
+        db.prepare("SELECT connector_id FROM connector_settings").all() as {
+          connector_id: string;
+        }[]
+      ).map((row) => row.connector_id),
+    );
+    return connectorList
+      .filter(
+        (connector) =>
+          configured.has(connector.id) &&
+          connector.connectionMode.includes("captcha"),
+      )
+      .map((connector) => connector.id);
+  } catch {
+    return [];
+  }
+}
+
 export async function createRuntime(
   config: OnPremConfig,
   options: {
@@ -132,6 +164,8 @@ export async function createRuntime(
     build?: Record<string, unknown>;
   } = {},
 ) {
+  // 上游以 UTC 行程為前提；不論由誰建立 runtime 都先固定。
+  enforceUtcProcessTimezone();
   const environment = options.environment ?? process.env;
   mkdirSync(config.dataDirectory, { recursive: true, mode: 0o700 });
   mkdirSync(config.secretsDirectory, { recursive: true, mode: 0o700 });
@@ -220,6 +254,7 @@ export async function createRuntime(
         sandbox: config.browser.sandbox,
         headless: config.browser.headless,
         proxyServer: config.browser.proxyServer,
+        timezone: config.timezone,
         extraArgs: config.browser.extraArgs,
         log,
       })
@@ -342,6 +377,7 @@ export async function createRuntime(
 
   let queueStarted = false;
   let healthy = true;
+  let reportedQueueStall = false;
 
   const handler = createHostHandler({
     auth,
@@ -353,7 +389,16 @@ export async function createRuntime(
       try {
         appSqlite.prepare("SELECT 1").get();
         platformSqlite.prepare("SELECT 1").get();
-        return { ok: healthy };
+        if (!healthy) return { ok: false };
+        const consumer = queueStarted
+          ? queue.consumerHealth()
+          : { ok: true as const };
+        if (!consumer.ok && !reportedQueueStall) {
+          reportedQueueStall = true;
+          log({ event: "onprem_queue_unhealthy", reason: consumer.reason });
+        }
+        if (consumer.ok) reportedQueueStall = false;
+        return { ok: consumer.ok };
       } catch {
         return { ok: false };
       }
@@ -365,6 +410,7 @@ export async function createRuntime(
     mcpEnabled: config.mcpEnabled && !config.demoMode,
     oauth: config.mcpOAuthEnabled ? oauthStore : undefined,
     mcpRemoteEnabled: config.mcpRemoteEnabled,
+    mcpLocalPeers: detectLocalPeers(config.mcpLocalPeers),
     twoFactor,
     log,
   });
@@ -394,6 +440,14 @@ export async function createRuntime(
       scheduler.markInterruptedRuns();
       queue.start(consumeQueue);
       queueStarted = true;
+      const manualOnly = captchaConnectorsWithoutRecognition(appSqlite, config);
+      if (manualOnly.length > 0)
+        log({
+          event: "onprem_captcha_manual_only",
+          connectors: manualOnly,
+          message:
+            "這些資料來源登入時需要驗證碼，但目前沒有啟用 AI 辨識：排程同步無法自動完成，只能在網頁上手動同步並輸入驗證碼。要自動同步請設定 AI_PROVIDER（見 .env.example）。",
+        });
       if (config.scheduler.enabled && !config.demoMode) {
         scheduler.register({
           name: "sync",

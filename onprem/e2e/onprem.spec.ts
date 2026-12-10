@@ -105,6 +105,8 @@ test.describe("已登入", () => {
   }) => {
     await page.goto("/onprem/account");
     await page.locator("#name").fill("e2e read-only");
+    // 建立長期憑證前要再輸入一次密碼。
+    await page.locator("#token-password").fill(E2E_ACCOUNT.password);
     await page.getByRole("button", { name: "建立權杖" }).click();
     const token = /ast_[A-Za-z0-9_-]+/.exec(
       await page.locator("body").innerText(),

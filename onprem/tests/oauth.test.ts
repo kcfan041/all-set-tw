@@ -340,6 +340,7 @@ describe("MCP OAuth 2.1", () => {
     // 手動建立的 API token 沒有授權伺服器可以升級，維持原本的行為：工具回報錯誤。
     const created = await browser.form("/onprem/account/tokens", {
       name: "read-only",
+      current_password: ADMIN.password,
     });
     const apiToken = /ast_[A-Za-z0-9_-]+/.exec(await created.text())![0];
     const viaApiToken = await mcp(apiToken, write);

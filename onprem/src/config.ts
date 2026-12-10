@@ -1,4 +1,5 @@
 // 地端部署的設定：全部來自環境變數（或對應的 *_FILE，供 Docker secrets 使用）。
+import { isValidTimeZone } from "./platform/timezone";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { AiConfig, AiProvider } from "./ai/binding";
@@ -34,6 +35,8 @@ export type OnPremConfig = {
   mcpOAuthEnabled: boolean;
   /** 允許從 loopback 以外的主機名稱使用 MCP（含 OAuth）。預設關閉。 */
   mcpRemoteEnabled: boolean;
+  /** 額外視為本機的連線來源位址（ALLSET_MCP_LOCAL_PEERS，逗號分隔）。 */
+  mcpLocalPeers: string[];
   demoMode: boolean;
   timezone: string;
   scheduler: { enabled: boolean; intervalMinutes: number };
@@ -140,6 +143,18 @@ function aiConfig(env: Environment): AiConfig {
   };
 }
 
+/**
+ * 使用者的時區：只用於明確指定 timeZone 的計算（每日備份時間）。
+ * 行程本身一律跑在 UTC，見 platform/timezone.ts。舊版以 TZ 設定，仍然接受。
+ */
+function timezone(env: Environment) {
+  for (const value of [env.ALLSET_TIMEZONE, env.TZ]) {
+    const name = value?.trim();
+    if (name && isValidTimeZone(name)) return name;
+  }
+  return "Asia/Taipei";
+}
+
 export function loadConfig(
   env: Environment = process.env,
   defaults: { bundleDirectory?: string } = {},
@@ -204,8 +219,12 @@ export function loadConfig(
     mcpEnabled: bool(env, "ALLSET_MCP_ENABLED", true),
     mcpOAuthEnabled: bool(env, "ALLSET_MCP_OAUTH_ENABLED", true),
     mcpRemoteEnabled: bool(env, "ALLSET_MCP_REMOTE_ENABLED", false),
+    mcpLocalPeers: (env.ALLSET_MCP_LOCAL_PEERS ?? "")
+      .split(",")
+      .map((peer) => peer.trim())
+      .filter(Boolean),
     demoMode: bool(env, "DEMO_MODE", false),
-    timezone: env.TZ?.trim() || "Asia/Taipei",
+    timezone: timezone(env),
     scheduler: {
       enabled: bool(env, "ALLSET_SCHEDULER_ENABLED", true),
       intervalMinutes: integer(env, "ALLSET_SCHEDULER_INTERVAL_MINUTES", 10, {

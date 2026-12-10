@@ -23,22 +23,23 @@
 
 ## 已完成
 
-| Phase  | 項目                                                                                                                | Commit           |
-| ------ | ------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| 0      | Fork、clone、`upstream` remote、`on-premises` 分支；確認 MIT 授權                                                   | —                |
-| 1      | Baseline：上游測試在 Windows 與 Linux 的結果；原始碼與 Cloudflare 依賴調查                                          | —                |
-| 2      | 決定採用 Node.js 主機 + binding Adapter                                                                             | ADR 0001         |
-| 5      | 上游唯一的修改：`accessMiddleware` 的 `ONPREM_AUTH` seam                                                            | `0496752`        |
-| 3–5、7 | `onprem/`：D1 相容層、migration、Queue、排程器、瀏覽器、AI、Durable Object、靜態檔、身分驗證、金鑰、備份、CLI、測試 | `54bf218`        |
-| 8      | Dockerfile、compose、seccomp 設定、啟動時瀏覽器自我檢測、正常關機標記                                               | `1e609e5`        |
-| 9      | 啟動時確認金鑰與既有資料相符                                                                                        | `799fc62`        |
-| 10     | 文件                                                                                                                | `173c3e6` 及之後 |
-| 後續   | 擋下 Chromium 的背景連線（封包擷取驗證）；`browser-check --hold`                                                    | `eeb9b71`        |
-| 後續   | 相依套件弱點判讀；地端 CI workflow（原生 Ubuntu 24.04 上通過）                                                      | `13e436a`        |
-| 後續   | MCP 的內建 OAuth 2.1 授權伺服器；遠端 MCP 預設關閉（[ADR 0002](adr/0002-builtin-oauth-for-mcp.md)）                 | `eea1659`        |
-| 後續   | 登入雙重驗證：TOTP 與備援碼（[ADR 0003](adr/0003-totp-two-factor-login.md)）                                        | `a4e3ad6`        |
-| 後續   | 以官方 MCP SDK 用戶端做 OAuth 互通測試；補上 `insufficient_scope` 權限升級（ADR 0002 增補）                         | 本次提交         |
-| 後續   | 映像檔瘦身（1.05 GB → 725 MB）；前端 e2e 對地端伺服器（地端流程 5 項 + 上游既有的 e2e）                             | 本次提交         |
+| Phase  | 項目                                                                                                                                                                           | Commit           |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| 0      | Fork、clone、`upstream` remote、`on-premises` 分支；確認 MIT 授權                                                                                                              | —                |
+| 1      | Baseline：上游測試在 Windows 與 Linux 的結果；原始碼與 Cloudflare 依賴調查                                                                                                     | —                |
+| 2      | 決定採用 Node.js 主機 + binding Adapter                                                                                                                                        | ADR 0001         |
+| 5      | 上游唯一的修改：`accessMiddleware` 的 `ONPREM_AUTH` seam                                                                                                                       | `0496752`        |
+| 3–5、7 | `onprem/`：D1 相容層、migration、Queue、排程器、瀏覽器、AI、Durable Object、靜態檔、身分驗證、金鑰、備份、CLI、測試                                                            | `54bf218`        |
+| 8      | Dockerfile、compose、seccomp 設定、啟動時瀏覽器自我檢測、正常關機標記                                                                                                          | `1e609e5`        |
+| 9      | 啟動時確認金鑰與既有資料相符                                                                                                                                                   | `799fc62`        |
+| 10     | 文件                                                                                                                                                                           | `173c3e6` 及之後 |
+| 後續   | 擋下 Chromium 的背景連線（封包擷取驗證）；`browser-check --hold`                                                                                                               | `eeb9b71`        |
+| 後續   | 相依套件弱點判讀；地端 CI workflow（原生 Ubuntu 24.04 上通過）                                                                                                                 | `13e436a`        |
+| 後續   | MCP 的內建 OAuth 2.1 授權伺服器；遠端 MCP 預設關閉（[ADR 0002](adr/0002-builtin-oauth-for-mcp.md)）                                                                            | `eea1659`        |
+| 後續   | 登入雙重驗證：TOTP 與備援碼（[ADR 0003](adr/0003-totp-two-factor-login.md)）                                                                                                   | `a4e3ad6`        |
+| 後續   | 以官方 MCP SDK 用戶端做 OAuth 互通測試；補上 `insufficient_scope` 權限升級（ADR 0002 增補）                                                                                    | 本次提交         |
+| 後續   | 映像檔瘦身（1.05 GB → 725 MB）；前端 e2e 對地端伺服器（地端流程 5 項 + 上游既有的 e2e）                                                                                        | 本次提交         |
+| 後續   | 外部安全審查的 11 項問題（時區、開放重導向、MCP 閘門、憑證撤銷、佇列復原等），見 [SECURITY.md](SECURITY.md)「安全審查後的修正」與 [ADR 0004](adr/0004-process-timezone-utc.md) | 本次提交         |
 
 ## 關鍵技術決策（都已有依據，不需重新討論）
 
@@ -82,12 +83,15 @@
 
 | 照規範實作的 MCP 用戶端永遠拿不到「同步／寫入」：401 只提示 `read`，缺少 scope 時又只回工具錯誤文字（HTTP 200），用戶端沒有機會要求更多權限 | 以官方 MCP SDK 的用戶端做互通測試 | OAuth 的 MCP 請求缺少 scope 時回 `403 insufficient_scope` 並指出需要的 scope；API token 的行為不變 |
 
+| 行程時區設為 Asia/Taipei，上游以 UTC 為前提：集保與電子發票的日期偏一天。上游測試在 Asia/Taipei 下照樣通過，所以先前沒發現 | 外部審查（附重現案例） | 行程固定 UTC；使用者時區改用 `ALLSET_TIMEZONE`（ADR 0004） |
+| `next=/%09/evil.example` 可導向外部；遠端 MCP 閘門只看 Host；改密碼後權杖仍有效；復原指令的變數傳不進容器；Chromium 繼承環境變數；資料庫錯誤可讓佇列停擺 | 外部審查 | 逐項修正並加回歸測試，見 SECURITY.md 的對照表 |
+
 ## 測試結果摘要
 
 詳見 [TEST_REPORT.md](TEST_REPORT.md)。
 
 - 上游後端測試跑在地端 D1 相容層：101 個檔案、1166 個測試，全數通過。
-- 地端測試：10 個檔案、109 個測試，全數通過（含真實 Chromium、端到端同步管線（銀行端為 mock）、MCP OAuth、官方 MCP SDK 用戶端互通與雙重驗證）。
+- 地端測試：12 個檔案、124 個測試，全數通過（含真實 Chromium、端到端同步管線（銀行端為 mock）、MCP OAuth、官方 MCP SDK 用戶端互通與雙重驗證）。
 - 上游的 format／lint／typecheck／後端測試／前端單元測試／建置在 `on-premises` 分支上的結果與 baseline 相同。
 - 前端 e2e（真實瀏覽器對真正啟動的地端伺服器）：地端專屬流程與上游既有的 e2e 全數通過。
 - Docker：乾淨建置、啟動、重啟與重建後資料保留、備份還原、優雅關機、非 root 與 sandbox，皆實際驗證。

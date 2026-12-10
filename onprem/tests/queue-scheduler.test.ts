@@ -63,6 +63,46 @@ describe("持久化 Queue", () => {
     expect(queue.stats().pending).toBe(0);
   });
 
+  it("資料庫錯誤不會讓迴圈結束；持續失敗時健康狀態轉為異常，恢復後繼續處理", async () => {
+    const events: string[] = [];
+    const queue = new SqliteQueue<Body>(db, "q", {
+      idlePollMs: 10,
+      errorBackoffMs: 1,
+      log: (event) => events.push(String(event.event)),
+    });
+    const seen: number[] = [];
+    queue.start(async (batch) => {
+      seen.push(batch.messages[0]!.body.n);
+    });
+    expect(queue.consumerHealth().ok).toBe(true);
+
+    // 模擬資料庫暫時無法使用（磁碟滿、檔案被鎖住…）：每一次查詢都失敗。
+    const prepare = db.prepare.bind(db);
+    let broken = true;
+    db.prepare = ((sql: string) => {
+      if (broken) throw new Error("SQLITE_FULL: database or disk is full");
+      return prepare(sql);
+    }) as typeof db.prepare;
+    try {
+      await waitFor(() => !queue.consumerHealth().ok, 5_000);
+      expect(queue.consumerHealth()).toEqual({
+        ok: false,
+        reason: "repeated database errors",
+      });
+      expect(events).toContain("queue_loop_failed");
+      expect(events).not.toContain("queue_loop_crashed");
+
+      broken = false;
+      await queue.send({ n: 7 });
+      await waitFor(() => seen.length === 1, 5_000);
+      expect(seen).toEqual([7]);
+      await waitFor(() => queue.consumerHealth().ok, 5_000);
+    } finally {
+      db.prepare = prepare;
+      await queue.stop(1_000);
+    }
+  });
+
   it("delaySeconds 之前不投遞", async () => {
     let now = 1_000_000;
     const queue = new SqliteQueue<Body>(db, "q", {

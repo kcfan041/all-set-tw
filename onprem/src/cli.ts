@@ -7,6 +7,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { OAuthStore } from "./auth/oauth-store";
 import {
   AuthStore,
   parseScopes,
@@ -28,6 +29,7 @@ import {
   pendingMigrations,
 } from "./d1/migrations";
 import { Redactor } from "./logging/redact";
+import { enforceUtcProcessTimezone } from "./platform/timezone";
 import {
   getPlatformMeta,
   initializePlatformDatabase,
@@ -44,7 +46,7 @@ const USAGE = `ALL SET 地端管理工具
   browser-check [--hold 秒]       實際啟動一次 Chromium，確認 sandbox 與相依套件正常
 
   admin create <帳號>             建立管理員（密碼由標準輸入讀取）
-  admin passwd <帳號>             重設管理員密碼並登出所有瀏覽器
+  admin passwd <帳號>             重設管理員密碼、登出所有瀏覽器並撤銷權杖與授權
   admin disable-2fa <帳號>        停用雙重驗證（遺失驗證器與備援碼時的救援方式）
   setup-token                     重新產生首次設定權杖（尚未建立管理員時）
 
@@ -180,6 +182,7 @@ async function run(args: string[]) {
 
   const bundleDirectory = path.dirname(fileURLToPath(import.meta.url));
   const config = loadConfig(process.env, { bundleDirectory });
+  enforceUtcProcessTimezone();
 
   if (command === "healthcheck") {
     const response = await fetch(
@@ -197,6 +200,7 @@ async function run(args: string[]) {
       sandbox: config.browser.sandbox,
       headless: true,
       proxyServer: config.browser.proxyServer,
+      timezone: config.timezone,
       extraArgs: config.browser.extraArgs,
     });
     const hold = Number(option(rest, "hold") ?? "0");
@@ -288,7 +292,12 @@ async function run(args: string[]) {
         auth.setPassword(user.id, await newPassword());
         for (const subject of [`user:${username.toLowerCase()}`])
           auth.clearLoginFailures(subject);
-        process.stdout.write(`已重設密碼並登出所有瀏覽器：${username}\n`);
+        // 重設密碼通常是因為密碼遺失或外洩；先前發出的長期憑證一併作廢。
+        const tokens = auth.revokeAllApiTokens(user.id);
+        const grants = new OAuthStore(platform).revokeAllUserGrants(user.id);
+        process.stdout.write(
+          `已重設密碼並登出所有瀏覽器：${username}\n已撤銷 ${tokens} 組存取權杖與 ${grants} 個應用程式授權。\n`,
+        );
       } else if (action === "disable-2fa") {
         const user = auth.findUser(username) ?? fail(`找不到帳號：${username}`);
         // 只刪除資料列，不需要解開密鑰；手機遺失或加密金鑰換過時都能用。

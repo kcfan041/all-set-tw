@@ -255,6 +255,15 @@ export class AuthStore {
     return { id: row.id, username: row.username };
   }
 
+  /** 登出這個使用者的其他瀏覽器，保留目前這一個。 */
+  deleteOtherSessions(userId: string, keepToken: string | undefined) {
+    return this.db
+      .prepare(
+        "DELETE FROM auth_sessions WHERE user_id = ? AND token_hash <> ?",
+      )
+      .run(userId, keepToken ? sha256(keepToken) : "").changes;
+  }
+
   deleteSession(token: string) {
     this.db
       .prepare("DELETE FROM auth_sessions WHERE token_hash = ?")
@@ -357,6 +366,15 @@ export class AuthStore {
       expiresAt: row.expires_at,
       revokedAt: row.revoked_at,
     }));
+  }
+
+  /** 撤銷這個使用者全部的 API 權杖；回傳撤銷的數量。 */
+  revokeAllApiTokens(userId: string) {
+    return this.db
+      .prepare(
+        "UPDATE auth_api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+      )
+      .run(this.now(), userId).changes;
   }
 
   revokeApiToken(id: string) {

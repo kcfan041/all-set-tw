@@ -83,8 +83,18 @@ export class LocalScheduler {
       return;
     }
     const startedAt = this.now();
-    const id = this.record(task.name, scheduledTime, startedAt, "running");
     const execution = (async () => {
+      // 紀錄寫不進去不應該讓這一輪排程消失，也不能變成未處理的 rejection。
+      let id: number | undefined;
+      try {
+        id = this.record(task.name, scheduledTime, startedAt, "running");
+      } catch (error) {
+        this.options.log?.({
+          event: "scheduler_record_failed",
+          task: task.name,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
       try {
         await task.run(scheduledTime);
         this.finish(id, "completed");
@@ -132,7 +142,16 @@ export class LocalScheduler {
     return Number(info.lastInsertRowid);
   }
 
-  private finish(id: number, status: string, error?: string) {
+  private finish(id: number | undefined, status: string, error?: string) {
+    if (id === undefined) return;
+    try {
+      this.finishRecord(id, status, error);
+    } catch {
+      // 只影響歷史紀錄。
+    }
+  }
+
+  private finishRecord(id: number, status: string, error?: string) {
     this.db
       .prepare(
         "UPDATE scheduler_runs SET status = ?, finished_at = ?, error = ? WHERE id = ?",

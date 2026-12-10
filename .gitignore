@@ -34,3 +34,12 @@ docs/*
 .vscode/
 
 **/.svelte-check/
+
+# On-premises：直接在 repository 目錄執行時，資料庫、備份與加密金鑰的預設位置。
+# 這些絕對不能進 Git。
+/data/
+/secrets/
+/backups/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

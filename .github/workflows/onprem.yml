@@ -121,6 +121,38 @@ jobs:
       - name: Sandboxed browser starts
         run: docker compose exec -T allset allset browser-check
 
+      # 行程固定跑在 UTC（上游的日期計算以此為前提）；使用者的時區另外傳入。
+      - name: Process timezone is UTC
+        run: |
+          test "$(docker compose exec -T allset node -e 'console.log(new Date(2026,0,1).getTimezoneOffset())')" = "0"
+          test "$(docker compose exec -T allset printenv ALLSET_TIMEZONE)" = "Asia/Taipei"
+
+      # 遠端 MCP 預設關閉：從主機本機連線可以用（尚未設定所以是 503），
+      # 帶著代理標頭的請求即使 Host 是 localhost 也被擋下。
+      - name: MCP is reachable locally only
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8787/mcp)" = "503"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.9' http://127.0.0.1:8787/mcp)" = "403"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Via: 1.1 proxy' http://127.0.0.1:8787/.well-known/oauth-authorization-server)" = "403"
+
+      # 瀏覽器行程拿不到伺服器的環境變數（以一個假的機密確認），時區是使用者的時區。
+      - name: Browser process environment has no secrets
+        run: |
+          docker compose exec -T -e AI_API_KEY=canary-secret-value allset allset browser-check --hold 20 &
+          sleep 8
+          docker compose exec -T allset sh -c 'for p in /proc/[0-9]*; do if grep -qa "/usr/lib/chromium" "$p/cmdline" 2>/dev/null; then tr "\0" "\n" < "$p/environ"; fi; done' > browser-env.txt
+          test -s browser-env.txt
+          ! grep -q 'canary-secret-value' browser-env.txt
+          ! grep -qE '^(ALLSET_|AI_|CONFIG_ENCRYPTION|GENERATED_CONFIG|VAPID_)' browser-env.txt
+          grep -q '^TZ=Asia/Taipei$' browser-env.txt
+          wait
+
+      # 「金鑰遺失」流程的變數必須真的傳得進容器。
+      - name: Recovery variable reaches the container
+        run: |
+          ALLSET_ACCEPT_NEW_ENCRYPTION_KEY=true docker compose config | grep -q 'ALLSET_ACCEPT_NEW_ENCRYPTION_KEY: "true"'
+          docker compose config | grep -q 'ALLSET_ACCEPT_NEW_ENCRYPTION_KEY: "false"'
+
       - name: Logs
         if: always()
         run: docker compose logs allset | tail -n 60

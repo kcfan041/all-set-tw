@@ -104,6 +104,8 @@ ${input.newBackupCodes ? backupCodesBlock(input.newBackupCodes) : ""}`;
 <p><strong>步驟 2：</strong>輸入 App 顯示的 6 位數驗證碼，確認設定正確。</p>
 <label for="code">驗證碼</label>
 <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required autofocus maxlength="6">
+<label><input type="checkbox" name="keep_credentials"> 保留既有的存取權杖與已授權的應用程式</label>
+<p class="hint">啟用後，其他瀏覽器會被登出。既有的存取權杖與 OAuth 授權不經過第二步驟，預設會一併撤銷；需要的話之後再重新建立。</p>
 <button type="submit">啟用雙重驗證</button>
 </form>
 <form method="post" action="/onprem/account/2fa/cancel"><button class="secondary" type="submit">取消設定</button></form>`,

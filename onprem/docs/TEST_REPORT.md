@@ -95,13 +95,15 @@ CI 與 `scripts/` 沒有修改。
 | `oauth.test.ts`             | 18      | MCP OAuth 2.1：探索、動態註冊、PKCE、唯讀預設與 scope、token 只能用在 /mcp、授權碼與 refresh token 的重複使用偵測、到期、撤銷、機密型用戶端、redirect URI 規則、遠端存取閘門 |
 | `two-factor.test.ts`        | 16      | RFC 6238／4648 測試向量、密鑰加密、啟用與確認、登入第二步驟、防重放、備援碼、鎖定、停用、與 OAuth 同意頁的關係、救援                                                         |
 | `oauth-sdk-interop.test.ts` | 4       | 官方 MCP SDK 用戶端（`@modelcontextprotocol/client` 2.4.0）：由 SDK 自行探索、註冊、PKCE、呼叫工具；到期後自動 refresh；`insufficient_scope` 權限升級；撤銷後回到重新授權    |
-| 合計                        | **109** |                                                                                                                                                                              |
+| `hardening.test.ts`         | 11      | 安全審查的修正：`next` 重導向、偽造 Host／代理標頭無法繞過遠端 MCP 閘門、改密碼與啟用雙重驗證後撤銷權杖與授權、建立權杖需重新驗證、瀏覽器行程環境不含機密、驗證碼來源的提示  |
+| `timezone.test.ts`          | 3       | 重現上游在 Asia/Taipei 下的日期偏移；啟動後行程固定為 UTC；`ALLSET_TIMEZONE` 的解析                                                                                          |
+| 合計                        | **124** |                                                                                                                                                                              |
 
-| 環境                                                                 | 結果                                                               |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Windows、Node 24.4.1、本機 Chrome／Edge                              | 10 個檔案、109 個測試全數通過（`7951e74`）                         |
-| Linux 容器、Node 24.23.0、Chromium 156（sandbox 啟用、非 root）      | 7 個檔案、71 個測試全數通過（`799fc62`，OAuth 與雙重驗證加入之前） |
-| GitHub Actions、Ubuntu 24.04、Node 24、Google Chrome（sandbox 啟用） | 9 個檔案、105 個測試全數通過（`8f696ef`）                          |
+| 環境                                                                 | 結果                                                                                                 |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Windows、Node 24.4.1、本機 Chrome／Edge                              | 12 個檔案、124 個測試全數通過（安全審查修正的提交；`queue-scheduler.test.ts` 另增 1 項佇列錯誤復原） |
+| Linux 容器、Node 24.23.0、Chromium 156（sandbox 啟用、非 root）      | 7 個檔案、71 個測試全數通過（`799fc62`，OAuth 與雙重驗證加入之前）                                   |
+| GitHub Actions、Ubuntu 24.04、Node 24、Google Chrome（sandbox 啟用） | 9 個檔案、105 個測試全數通過（`8f696ef`）                                                            |
 
 各列括號內是執行時的 commit。沒有任何測試被略過，包含 `browser.test.ts`。
 
@@ -240,6 +242,21 @@ Chromium sandbox 可以啟動。
 健康檢查通過；`allset browser-check` 回報 sandbox 啟用；Chromium 截圖確認繁體、簡體與 canvas 都正常繪製；
 `ldd` 檢查 Chromium 與系統函式庫沒有缺少的相依；容器內沒有 `npm`、`yarn`。
 沒有在瘦身後的映像檔內重跑整套瀏覽器測試（`browser.test.ts`）；也沒有重新建置 ARM64。
+
+## 5e. 安全審查修正的驗證
+
+| 項目                                 | 結果                                                                                          |
+| ------------------------------------ | --------------------------------------------------------------------------------------------- |
+| 地端測試                             | 12 個檔案、124 個測試通過                                                                     |
+| 上游測試跑在地端 D1（固定 `TZ=UTC`） | 101 個檔案、1166 個測試通過                                                                   |
+| 前端 e2e                             | 28 個通過（建立權杖的流程改為需要輸入密碼）                                                   |
+| `docker compose config`              | 確認 `ALLSET_ACCEPT_NEW_ENCRYPTION_KEY`、`ALLSET_TIMEZONE`、`TZ=UTC` 會進入容器               |
+| 容器內的實際行為                     | 由 CI 的映像檔工作檢查：行程時區、本機可用 MCP 而帶代理標頭的請求被擋、瀏覽器行程環境不含機密 |
+
+**沒有做的**：開發機的 Docker Desktop 當時沒有執行，沒有在本機重建映像檔驗證；
+容器層級的檢查只在 GitHub 的 Linux runner 上執行，**Docker Desktop（Windows／macOS）上「本機連線的來源是預設閘道」
+這個假設沒有實測**——如果不成立，本機的 MCP 會被誤擋（日誌出現 `onprem_remote_mcp_rejected`），
+以 `ALLSET_MCP_LOCAL_PEERS` 補上來源位址即可。`ALLSET_DEBIAN_SNAPSHOT` 的固定套件建置沒有實際建置過。
 
 ## 6. ARM64
 

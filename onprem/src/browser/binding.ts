@@ -26,6 +26,8 @@ export type LocalBrowserOptions = {
   headless: boolean;
   /** 例如 http://proxy:3128；未設定時直接連線。 */
   proxyServer?: string;
+  /** 瀏覽器看到的時區（使用者的時區，不是伺服器行程的 UTC）。 */
+  timezone?: string;
   extraArgs?: string[];
   /** 單一 session 的最長存活時間。 */
   maxSessionMs?: number;
@@ -112,6 +114,68 @@ function json(body: unknown, status = 200, headers?: Record<string, string>) {
     status,
     headers: { "Content-Type": "application/json", ...headers },
   });
+}
+
+/**
+ * 瀏覽器只需要找得到執行檔、家目錄、暫存目錄與顯示環境。
+ * 伺服器的其他環境變數（加密金鑰、AI 的 API key、資料路徑…）一律不傳給它：
+ * 瀏覽器會載入銀行以外也可能含第三方內容的網頁，它的行程環境不應該有任何機密。
+ */
+const BROWSER_ENV_ALLOWLIST = new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "LANGUAGE",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "DISPLAY",
+  "WAYLAND_DISPLAY",
+  "XAUTHORITY",
+  "XDG_RUNTIME_DIR",
+  "XDG_CONFIG_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_DATA_HOME",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "FONTCONFIG_FILE",
+  "FONTCONFIG_PATH",
+  // Windows
+  "SYSTEMROOT",
+  "SYSTEMDRIVE",
+  "WINDIR",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "PROGRAMDATA",
+  "PROGRAMFILES",
+  "PROGRAMFILES(X86)",
+  "COMMONPROGRAMFILES",
+  "PATHEXT",
+  "COMSPEC",
+  "NUMBER_OF_PROCESSORS",
+  "PROCESSOR_ARCHITECTURE",
+  "USERNAME",
+  "USERDOMAIN",
+  "COMPUTERNAME",
+]);
+
+export function browserEnvironment(
+  source: Record<string, string | undefined>,
+  timezone?: string,
+): Record<string, string> {
+  const environment: Record<string, string> = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    const upper = name.toUpperCase();
+    if (BROWSER_ENV_ALLOWLIST.has(upper) || upper.startsWith("LC_"))
+      environment[name] = value;
+  }
+  // 伺服器行程固定跑在 UTC；瀏覽器要像一台在使用者時區的電腦，銀行網站才不會看到異常的時區。
+  if (timezone) environment.TZ = timezone;
+  return environment;
 }
 
 export class LocalBrowserBinding {
@@ -277,7 +341,10 @@ export class LocalBrowserBinding {
     const child = spawn(
       this.options.executablePath,
       this.chromiumArguments(profileDirectory),
-      { stdio: ["ignore", "ignore", "pipe"] },
+      {
+        stdio: ["ignore", "ignore", "pipe"],
+        env: browserEnvironment(process.env, this.options.timezone),
+      },
     );
     const removeProfile = () => {
       try {
