@@ -35,6 +35,11 @@ import {
   parseCathayForeignDeposits,
 } from "./protocol";
 import {
+  type CathayDepositHistorySummary,
+  type CathayDepositQueryTemplate,
+  fetchCathayDepositHistory,
+} from "./deposit-history";
+import {
   CATHAY_LOAN_DETAIL_URL,
   extractCathayLoanDetailDom,
   getCathayApiSession,
@@ -175,6 +180,8 @@ type Scraped = {
   bankTransactions: Array<Omit<BankTransaction, "id" | "connectorId">>;
   creditCardBills: Array<Omit<CreditCardBill, "id" | "connectorId">>;
   loanOverviewComplete?: boolean;
+  /** 地端歷史回補時，各臺幣帳戶「近 1 年」以前的查詢結果摘要。 */
+  depositHistory?: CathayDepositHistorySummary[];
 };
 
 type LoanScraped = Scraped & { loanOverviewComplete: boolean };
@@ -188,8 +195,17 @@ export function createCathaybkConnector(browser?: Fetcher) {
       config: CathaybkConfig,
       _cursor?: string,
       /** 地端一次性歷史回補：臺幣存款明細改查這個天數（對應網銀期間選單）。 */
-      options: { depositLookbackDays?: number } = {},
-    ): Promise<SyncResult<never> & { loanOverviewComplete: boolean }> {
+      options: {
+        depositLookbackDays?: number;
+        /** 「近 1 年」以前要補到的起日（YYYY-MM-DD）；只在 depositLookbackDays 為一年時有效。 */
+        depositHistoryFrom?: string;
+      } = {},
+    ): Promise<
+      SyncResult<never> & {
+        loanOverviewComplete: boolean;
+        depositHistory?: CathayDepositHistorySummary[];
+      }
+    > {
       if (!config.userId || !config.account || !config.password) {
         throw new Error(
           "Cathay United Bank requires userId (身分證字號), account (用戶代號), and password.",
@@ -206,9 +222,15 @@ export function createCathaybkConnector(browser?: Fetcher) {
         bankTransactions,
         creditCardBills,
         loanOverviewComplete,
+        depositHistory,
         freshCookies,
         sessionExpiresAt,
-      } = await scrapeWithBrowser(browser, config, options.depositLookbackDays);
+      } = await scrapeWithBrowser(
+        browser,
+        config,
+        options.depositLookbackDays,
+        options.depositHistoryFrom,
+      );
 
       return {
         records: [],
@@ -217,6 +239,7 @@ export function createCathaybkConnector(browser?: Fetcher) {
         bankTransactions,
         creditCardBills,
         loanOverviewComplete,
+        depositHistory,
         cursor: JSON.stringify({
           sessionCookies: freshCookies,
           sessionExpiresAt,
@@ -231,6 +254,7 @@ async function scrapeWithBrowser(
   browserBinding: Fetcher,
   config: CathaybkConfig,
   depositLookbackDays?: number,
+  depositHistoryFrom?: string,
 ) {
   const reconnecting = Boolean(config.browserSessionId);
   if (
@@ -343,7 +367,7 @@ async function scrapeWithBrowser(
       retryPostLoginStep({ connectorId: "cathaybk", step }, run);
     phase = "deposits";
     const deposits = await retryStep("deposits", () =>
-      scrapeDeposits(activePage, syncWindowDays),
+      scrapeDeposits(activePage, syncWindowDays, depositHistoryFrom),
     );
 
     phase = "foreign_deposits";
@@ -384,6 +408,7 @@ async function scrapeWithBrowser(
       ],
       creditCardBills: cards.creditCardBills,
       loanOverviewComplete: loans.loanOverviewComplete,
+      depositHistory: deposits.depositHistory,
       freshCookies: trustedState.sessionCookies,
       sessionExpiresAt: trustedState.sessionExpiresAt,
     };
@@ -1678,15 +1703,23 @@ async function readCathayDepositQuery(
   if (response.status() !== 200) {
     throw new Error("國泰世華存款交易查詢失敗，未更新資料。");
   }
-  return await response.json().catch(() => {
+  const data: unknown = await response.json().catch(() => {
     throw new Error("國泰世華存款交易回應不是有效 JSON，未更新資料。");
   });
+  const template: CathayDepositQueryTemplate = {
+    url: response.request().url(),
+    headers: response.request().headers(),
+    body: requestBody,
+  };
+  return { data, template };
 }
 
 async function scrapeDeposits(
   page: Page,
   lookbackDays: number,
+  historyFrom?: string,
 ): Promise<Scraped> {
+  const depositHistory: CathayDepositHistorySummary[] = [];
   const bankAccounts: Scraped["bankAccounts"] = [];
   const bankBalanceSnapshots: Scraped["bankBalanceSnapshots"] = [];
   const bankTransactions: Scraped["bankTransactions"] = [];
@@ -1784,7 +1817,7 @@ async function scrapeDeposits(
           });
         },
       );
-      parseCathayDepositTransactions(initial, acct.acctNo);
+      parseCathayDepositTransactions(initial.data, acct.acctNo);
     }
     // Track only transfer queries: analytics may keep the page's network busy.
     await settleCathayDepositSelectors(page, async () => {
@@ -1800,7 +1833,7 @@ async function scrapeDeposits(
       );
     });
     assertCathayNotLoggedOut(page);
-    const txData = await readCathayDepositQuery(
+    const { data: txData, template } = await readCathayDepositQuery(
       page,
       acct.acctNo,
       lookbackDays,
@@ -1822,9 +1855,24 @@ async function scrapeDeposits(
       `[cathaybk] account ${maskAccountNumber(acct.acctNo)}: ${details.length} tx (period=${periodLabel(lookbackDays)})`,
     );
 
+    // 歷史回補：「近 1 年」以前的期間以同一個查詢為範本分段取得。與一年的結果一起編號，
+    // 相同日期、金額、摘要的交易才不會因為分段而得到相同的識別碼。
+    let history: CathayDepositTransaction[] = [];
+    if (historyFrom && lookbackDays > 90) {
+      const older = await fetchCathayDepositHistory(
+        page,
+        template,
+        acct.acctNo,
+        historyFrom,
+      );
+      assertCathayNotLoggedOut(page);
+      history = older.details;
+      depositHistory.push(older.summary);
+    }
+
     appendCathayDepositTransactions(
       bankTransactions,
-      details,
+      [...details, ...history],
       sourceId,
       acct.currency,
     );
@@ -1835,6 +1883,7 @@ async function scrapeDeposits(
     bankBalanceSnapshots,
     bankTransactions,
     creditCardBills: [],
+    depositHistory: historyFrom ? depositHistory : undefined,
   };
 }
 

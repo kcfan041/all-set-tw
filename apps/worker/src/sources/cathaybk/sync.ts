@@ -56,6 +56,29 @@ function isCathayCurrentBill(raw: unknown): boolean {
   );
 }
 
+/** 多個帳戶時取最保守的結果：完整涵蓋的起日取最晚的，停止原因取第一個。 */
+function summarizeCathayDepositHistory(
+  history: Array<{
+    coveredFrom: string;
+    requests: number;
+    maxRowsPerRequest: number;
+    stopReason?: string;
+  }> = [],
+) {
+  if (history.length === 0) return undefined;
+  return {
+    coveredFrom: history
+      .map((item) => item.coveredFrom)
+      .sort()
+      .at(-1)!,
+    requests: history.reduce((sum, item) => sum + item.requests, 0),
+    maxRowsPerRequest: Math.max(
+      ...history.map((item) => item.maxRowsPerRequest),
+    ),
+    stopReason: history.find((item) => item.stopReason)?.stopReason,
+  };
+}
+
 export type CathaySyncOverrides = {
   otp?: string;
   otpChannel?: "email" | "sms";
@@ -100,7 +123,12 @@ export async function syncCathaybk(
     result = await createCathaybkConnector(env.BROWSER).sync(
       config,
       settings.sync_cursor ?? undefined,
-      backfill ? { depositLookbackDays: backfill.depositLookbackDays } : {},
+      backfill
+        ? {
+            depositLookbackDays: backfill.depositLookbackDays,
+            depositHistoryFrom: backfill.depositHistoryFrom,
+          }
+        : {},
     );
   } catch (error) {
     const cleaned = { ...stored };
@@ -283,6 +311,7 @@ export async function syncCathaybk(
     await env.ONPREM_BACKFILL?.complete(connectorId, {
       depositTransactions: depositDates.length,
       earliestPostedDate: depositDates[0],
+      history: summarizeCathayDepositHistory(result.depositHistory),
     });
   }
 

@@ -421,6 +421,16 @@ docker compose exec allset allset backfill request cathaybk
 docker compose exec allset allset backfill status
 ```
 
+要補到一年以前，加上起日（其餘步驟相同）：
+
+```bash
+docker compose exec allset allset backfill request cathaybk --from 2019-01-01
+```
+
+這會先查近 1 年，再以同一個查詢為範本往前分段查到指定日期。**分段查詢沒有用真實帳戶測試過**：
+銀行不接受時會停在那一段，較新的資料照常寫入，`backfill status` 的 `history` 會顯示實際補到的日期
+（`coveredFrom`）與停止原因（`stopReason`）。補回來的舊交易在活動頁的月份選單裡可以直接選到。
+
 - 請求只生效一次，資料寫入後自動結案；排程同步不受影響。`allset backfill cancel cathaybk` 可以取消。
 - 已經同步過的交易不會重複。
 - 信用卡帳單、外幣與貸款不在範圍內。

@@ -41,12 +41,21 @@ export interface Env {
   ONPREM_BACKFILL?: {
     pending(
       connectorId: ConnectorId,
-    ): Promise<{ depositLookbackDays: number } | undefined>;
+    ): Promise<
+      { depositLookbackDays: number; depositHistoryFrom?: string } | undefined
+    >;
     complete(
       connectorId: ConnectorId,
       summary: {
         depositTransactions: number;
         earliestPostedDate?: string;
+        /** 有要求更早的起日時：各帳戶中完整取得的最晚起日、查詢次數與提前停止的原因。 */
+        history?: {
+          coveredFrom: string;
+          requests: number;
+          maxRowsPerRequest: number;
+          stopReason?: string;
+        };
       },
     ): Promise<void>;
   };

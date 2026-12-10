@@ -22,16 +22,46 @@ export const BACKFILL_CONNECTORS = {
 
 export type BackfillConnectorId = keyof typeof BACKFILL_CONNECTORS;
 
+export type BackfillHistorySummary = {
+  coveredFrom: string;
+  requests: number;
+  maxRowsPerRequest: number;
+  stopReason?: string;
+};
+
 export type BackfillSummary = {
   depositTransactions: number;
   earliestPostedDate?: string;
+  history?: BackfillHistorySummary;
 };
+
+/** 可以要求的最早起日；更早的日期幾乎一定是輸入錯誤。 */
+export const BACKFILL_EARLIEST_FROM = "2000-01-01";
+
+/** 回補起日必須是真實存在、不晚於今天、不早於下限的 YYYY-MM-DD。 */
+export function isValidBackfillFrom(value: unknown, now = new Date()) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return false;
+  const time = Date.parse(`${value}T00:00:00.000Z`);
+  return (
+    Number.isFinite(time) &&
+    new Date(time).toISOString().slice(0, 10) === value &&
+    value >= BACKFILL_EARLIEST_FROM &&
+    value <= now.toISOString().slice(0, 10)
+  );
+}
 
 export type BackfillState = {
   connectorId: BackfillConnectorId;
-  pending?: { depositLookbackDays: number; requestedAt: string };
+  pending?: {
+    depositLookbackDays: number;
+    /** 「近 1 年」以前要補到的起日；沒有值時只補近 1 年。 */
+    historyFrom?: string;
+    requestedAt: string;
+  };
   lastResult?: BackfillSummary & {
     depositLookbackDays: number;
+    historyFrom?: string;
     completedAt: string;
   };
 };
@@ -61,9 +91,19 @@ export class BackfillStore {
     private readonly log: (entry: Record<string, unknown>) => void = () => {},
   ) {}
 
-  request(connectorId: BackfillConnectorId, now = new Date()) {
+  request(
+    connectorId: BackfillConnectorId,
+    options: { historyFrom?: string } = {},
+    now = new Date(),
+  ) {
+    if (
+      options.historyFrom !== undefined &&
+      !isValidBackfillFrom(options.historyFrom, now)
+    )
+      throw new Error("Invalid backfill start date.");
     const pending = {
       depositLookbackDays: BACKFILL_CONNECTORS[connectorId].depositLookbackDays,
+      historyFrom: options.historyFrom,
       requestedAt: now.toISOString(),
     };
     setPlatformMeta(this.db, pendingKey(connectorId), JSON.stringify(pending));
@@ -88,6 +128,11 @@ export class BackfillStore {
       BACKFILL_CONNECTORS[connectorId].depositLookbackDays
     )
       return undefined;
+    if (
+      pending.historyFrom !== undefined &&
+      !isValidBackfillFrom(pending.historyFrom)
+    )
+      return undefined;
     return pending;
   }
 
@@ -100,7 +145,9 @@ export class BackfillStore {
       JSON.stringify({
         depositTransactions: summary.depositTransactions,
         earliestPostedDate: summary.earliestPostedDate,
+        history: summary.history,
         depositLookbackDays: pending.depositLookbackDays,
+        historyFrom: pending.historyFrom,
         completedAt: now.toISOString(),
       }),
     );
@@ -111,6 +158,8 @@ export class BackfillStore {
       depositLookbackDays: pending.depositLookbackDays,
       depositTransactions: summary.depositTransactions,
       earliestPostedDate: summary.earliestPostedDate,
+      historyFrom: pending.historyFrom,
+      history: summary.history,
     });
   }
 
@@ -137,8 +186,12 @@ export class BackfillStore {
           event: "onprem_backfill_applied",
           connectorId,
           depositLookbackDays: pending.depositLookbackDays,
+          historyFrom: pending.historyFrom,
         });
-        return { depositLookbackDays: pending.depositLookbackDays };
+        return {
+          depositLookbackDays: pending.depositLookbackDays,
+          depositHistoryFrom: pending.historyFrom,
+        };
       },
       complete: async (connectorId: string, summary: BackfillSummary) => {
         this.complete(connectorId, summary);

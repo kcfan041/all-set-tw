@@ -33,6 +33,7 @@ import {
   BACKFILL_CONNECTORS,
   BackfillStore,
   isBackfillConnector,
+  isValidBackfillFrom,
 } from "./platform/backfill";
 import { enforceUtcProcessTimezone } from "./platform/timezone";
 import {
@@ -64,7 +65,8 @@ const USAGE = `ALL SET 地端管理工具
   backup verify <備份名稱>
   restore <備份名稱>              還原備份（必須先停止服務）
 
-  backfill request <來源>         下一次手動同步改抓較長的歷史期間（目前只有 cathaybk）
+  backfill request <來源> [--from YYYY-MM-DD]
+                                  下一次手動同步改抓近 1 年；加 --from 再往前補到該日（目前只有 cathaybk）
   backfill status
   backfill cancel <來源>
 
@@ -388,7 +390,10 @@ async function run(args: string[]) {
   }
 
   if (command === "backfill") {
+    const historyFrom = option(rest, "from");
     const [action, connectorId] = rest;
+    if (historyFrom !== undefined && !isValidBackfillFrom(historyFrom))
+      fail("--from 必須是 2000-01-01 之後、不晚於今天的日期（YYYY-MM-DD）。");
     const platform = openPlatform(config);
     try {
       const store = new BackfillStore(platform);
@@ -406,9 +411,9 @@ async function run(args: string[]) {
               : "沒有待處理的回補請求。\n",
           );
         } else {
-          store.request(connectorId);
+          store.request(connectorId, { historyFrom });
           process.stdout.write(
-            `已登記：${BACKFILL_CONNECTORS[connectorId].label}。\n` +
+            `已登記：${BACKFILL_CONNECTORS[connectorId].label}${historyFrom ? `，並往前補到 ${historyFrom}` : ""}。\n` +
               "請到網頁對這個來源按一次手動同步；資料寫入後請求會自動結案，排程同步不受影響。\n" +
               "同步完成後以 allset backfill status 確認筆數與最早日期。\n",
           );
