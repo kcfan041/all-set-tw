@@ -389,8 +389,8 @@ test("manually maps, manages, and separates a same-day invoice transaction on mo
   await expect(page.getByText("測試飲料店").first()).toBeVisible();
 });
 
-// 預期依據：月份選單列到最早有資料的月份；選到最近 6 個月以外時，
-// 重新載入以該月份結尾的 6 個月（後端單次區間上限為 12 個月）。資料皆為合成。
+// 預期依據：月份選單列到最早有資料的月份；選到目前 6 個月視窗以外時，
+// 視窗對齊成讓該月份落在第 4 格再重新載入（後端單次區間上限為 12 個月）。資料皆為合成。
 test("activity month list reaches the earliest data and loads that period", async ({
   page,
 }) => {
@@ -403,7 +403,7 @@ test("activity month list reaches the earliest data and loads that period", asyn
   const oldMonth = monthKey(14);
   const requestedRanges: string[] = [];
   await page.route(isApiPath("/api/activity/earliest-month"), (route) =>
-    route.fulfill({ json: { month: oldMonth } }),
+    route.fulfill({ json: { month: monthKey(20) } }),
   );
   await page.route(isApiPath("/api/bank"), async (route) => {
     const url = new URL(route.request().url());
@@ -455,7 +455,7 @@ test("activity month list reaches the earliest data and loads that period", asyn
 
   await page.goto("/#/activity");
   const select = page.getByLabel("選擇活動月份");
-  await expect(select.locator("option")).toHaveCount(15);
+  await expect(select.locator("option")).toHaveCount(21);
   await expect(
     page.getByRole("button", { name: "查看 合成舊交易 活動詳情" }),
   ).toHaveCount(0);
@@ -464,6 +464,128 @@ test("activity month list reaches the earliest data and loads that period", asyn
   await expect(
     page.getByRole("button", { name: "查看 合成舊交易 活動詳情" }).first(),
   ).toBeVisible();
-  expect(requestedRanges.at(-1)).toBe(`${monthKey(19)}..${oldMonth}`);
+  expect(requestedRanges.at(-1)).toBe(`${monthKey(17)}..${monthKey(12)}`);
   expect(requestedRanges[0]).toBe(`${monthKey(5)}..${monthKey(0)}`);
+});
+
+// 預期依據：趨勢圖依點的位置滾動（左兩格 −2、−1，中間不動，右兩格 +1、+2，不超過本月與最早月份）。
+// 新區間的資料到齊前沿用上一組資料：不出現整頁載入，剛滾進來的月份顯示為載入中。資料皆為合成。
+test("activity trend scrolls by position without a full-page reload", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const monthKey = (back: number) => {
+    const now = new Date();
+    const date = new Date(now.getFullYear(), now.getMonth() - back, 15);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+  };
+  const requestedRanges: string[] = [];
+  let release: () => void = () => {};
+  let held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(isApiPath("/api/activity/earliest-month"), (route) =>
+    route.fulfill({ json: { month: monthKey(20) } }),
+  );
+  await page.route(isApiPath("/api/bank"), async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname !== "/api/bank") {
+      await route.fallback();
+      return;
+    }
+    const from = url.searchParams.get("from") ?? "";
+    const to = url.searchParams.get("to") ?? "";
+    requestedRanges.push(`${from}..${to}`);
+    // 第一次載入以外的區間先扣住，模擬較慢的回應。
+    if (requestedRanges.length > 1) await held;
+    const months = [5, 6].map(monthKey).filter((m) => from <= m && m <= to);
+    await route.fulfill({
+      json: {
+        accounts: [
+          {
+            id: "account-1",
+            connectorId: "cathaybk",
+            sourceId: "account-source-1",
+            institutionName: "測試銀行",
+            accountName: "活期帳戶",
+            accountType: "checking",
+            currency: "TWD",
+          },
+        ],
+        transactions: months.map((month) => ({
+          id: `transaction-${month}`,
+          connectorId: "cathaybk",
+          accountId: "account-1",
+          sourceId: `transaction-${month}`,
+          postedDate: `${month}-07`,
+          amount: -1234,
+          currency: "TWD",
+          description: `合成交易 ${month}`,
+          status: "posted",
+          excludedFromCalculation: false,
+          classification: {
+            categoryId: "other",
+            label: "未分類",
+            source: "fallback",
+          },
+        })),
+      },
+    });
+  });
+
+  await page.goto("/#/activity");
+  const bars = page.locator("button[aria-busy]");
+  await expect(bars).toHaveCount(6);
+  await expect(page.locator("button[aria-busy='true']")).toHaveCount(0);
+  // 之後只要「載入活動中」出現過就記下來。
+  await page.evaluate(() => {
+    const flags = window as unknown as { sawFullPageLoading: boolean };
+    flags.sawFullPageLoading = false;
+    new MutationObserver(() => {
+      if (document.body.innerText.includes("載入活動中"))
+        flags.sawFullPageLoading = true;
+    }).observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  });
+
+  // 點最左邊：選到 5 個月前，視窗往回 2 個月。
+  await bars.nth(0).click();
+  await expect(page.locator("button[aria-busy='true']")).toHaveCount(2);
+  expect(requestedRanges.at(-1)).toBe(`${monthKey(7)}..${monthKey(2)}`);
+  // 新資料還沒回來：選定月份的內容來自上一組資料，立刻可見。
+  await expect(
+    page
+      .getByRole("button", { name: `查看 合成交易 ${monthKey(5)} 活動詳情` })
+      .first(),
+  ).toBeVisible();
+  await expect(bars.nth(2)).toHaveAttribute("aria-pressed", "true");
+
+  release();
+  await expect(page.locator("button[aria-busy='true']")).toHaveCount(0);
+  // 新滾進來的月份現在有資料，可以點；點第 2 格（6 個月前）再往回 1 個月。
+  held = new Promise<void>((resolve) => (release = resolve));
+  await bars.nth(1).click();
+  expect(requestedRanges.at(-1)).toBe(`${monthKey(8)}..${monthKey(3)}`);
+  await expect(
+    page
+      .getByRole("button", { name: `查看 合成交易 ${monthKey(6)} 活動詳情` })
+      .first(),
+  ).toBeVisible();
+  release();
+  await expect(page.locator("button[aria-busy='true']")).toHaveCount(0);
+
+  // 中間兩格不滾動，也不重新載入。
+  const requests = requestedRanges.length;
+  await bars.nth(3).click();
+  await expect(bars.nth(3)).toHaveAttribute("aria-pressed", "true");
+  expect(requestedRanges).toHaveLength(requests);
+
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { sawFullPageLoading: boolean })
+          .sawFullPageLoading,
+    ),
+  ).toBe(false);
 });

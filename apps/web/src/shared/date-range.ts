@@ -53,3 +53,9 @@ export function monthKeysBetween(from: string, to: string, limit = 240) {
   }
   return keys.reverse();
 }
+
+/** 月份鍵往前（負數）或往後（正數）移動 `delta` 個月。 */
+export function shiftMonthKey(month: string, delta: number) {
+  const [year, monthNumber] = month.split("-").map(Number);
+  return monthKey(new Date(year, monthNumber - 1 + delta, 1));
+}

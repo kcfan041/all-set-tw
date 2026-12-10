@@ -116,6 +116,7 @@
     monthKeysEndingAt,
     monthRangeEndingAt,
     recentMonthKeys,
+    shiftMonthKey,
   } from "@/shared/date-range";
   let { api }: { api: ApiClient } = $props();
   const initialSelectedMonth = currentActivityMonthKey();
@@ -128,12 +129,22 @@
   const earliestMonth = createQuery(() =>
     activityEarliestMonthQuery(() => api),
   );
-  // 一次載入連續 6 個月。選到最近 6 個月以外的月份時，改載入以該月份結尾的 6 個月，
-  // 配對、趨勢與分類卡都以載入的這段為範圍。
-  const activityWindowEnd = $derived(
-    recentMonths.includes(selectedMonth) ? initialSelectedMonth : selectedMonth,
-  );
+  // 一次載入連續 6 個月，也就是現金流趨勢顯示的那一段。視窗有自己的狀態：
+  // 點趨勢圖時依位置滾動，月份選單選到視窗外的月份時才重新對齊。
+  let activityWindowEnd = $state(initialSelectedMonth);
   const activityRange = $derived(monthRangeEndingAt(activityWindowEnd, 6));
+  // 視窗結尾的範圍：最早有資料的月份排在最左邊，到本月排在最右邊。
+  const earliestActivityMonth = $derived.by(() => {
+    const earliest = earliestMonth.data?.month;
+    return typeof earliest === "string" && earliest < recentMonths[0]!
+      ? earliest
+      : recentMonths[0]!;
+  });
+  function clampWindowEnd(month: string) {
+    const earliestEnd = shiftMonthKey(earliestActivityMonth, 5);
+    if (month > initialSelectedMonth) return initialSelectedMonth;
+    return month < earliestEnd ? earliestEnd : month;
+  }
   const bank = createQuery(() => bankRangeQuery(() => api, activityRange));
   const invoices = createQuery(() =>
     invoicesRangeQuery(() => api, activityRange),
@@ -202,25 +213,6 @@
   function uniqueRows<T extends { id: string }>(rows: T[]): T[] {
     return [...new Map(rows.map((row) => [row.id, row])).values()];
   }
-  const bankData = $derived(
-    searching
-      ? {
-          accounts: searchResults.data?.pages[0]?.bank.accounts ?? [],
-          transactions: uniqueRows(
-            searchResults.data?.pages.flatMap(
-              (page) => page.bank.transactions,
-            ) ?? [],
-          ),
-        }
-      : bank.data,
-  );
-  const invoiceData = $derived(
-    searching
-      ? uniqueRows(
-          searchResults.data?.pages.flatMap((page) => page.invoices) ?? [],
-        )
-      : invoices.data,
-  );
   // 區間內發票連結到區間前的刷卡時，補讀那筆交易才能配對；它本身不在區間內呈現。
   const linkedTransactions = createQuery(() =>
     bankTransactionsByIdsQuery(
@@ -234,12 +226,98 @@
         : [],
     ),
   );
+  // 畫面一次只呈現「同一個區間、全部到齊」的一組資料。視窗移動後，新區間的銀行、發票、配對、
+  // 成交與補讀交易都到齊才整組換上；在那之前沿用上一組，避免整頁閃爍，也避免新舊區間的資料
+  // 混在一起算出錯的配對與收支。資料直接依區間從快取讀取，不會把上一個區間的結果誤認成新的。
+  const loadedActivity = $derived.by(() => {
+    // 查詢結果更新時重新計算。
+    void [
+      bank.status,
+      bank.dataUpdatedAt,
+      invoices.status,
+      invoices.dataUpdatedAt,
+      invoiceMappings.status,
+      invoiceMappings.dataUpdatedAt,
+      trades.status,
+      trades.dataUpdatedAt,
+      linkedTransactions.status,
+      linkedTransactions.fetchStatus,
+      linkedTransactions.dataUpdatedAt,
+    ];
+    const range = activityRange;
+    const getApi = () => api;
+    const keys = {
+      bank: bankRangeQuery(getApi, range).queryKey,
+      invoices: invoicesRangeQuery(getApi, range).queryKey,
+      mappings: invoiceTransactionMappingsQuery(getApi, range).queryKey,
+      trades: investmentTransactionsRangeQuery(getApi, range).queryKey,
+    };
+    const settled = (key: readonly unknown[]) => {
+      const status = qc.getQueryState(key)?.status;
+      return status === "success" || status === "error";
+    };
+    if (!Object.values(keys).every(settled)) return undefined;
+    const bankRows = qc.getQueryData(keys.bank);
+    const invoiceRows = qc.getQueryData(keys.invoices);
+    const mappings = qc.getQueryData(keys.mappings);
+    const linkedKey =
+      bankRows && invoiceRows && mappings
+        ? bankTransactionsByIdsQuery(
+            getApi,
+            missingLinkedTransactionIds(
+              bankRows.transactions,
+              invoiceRows,
+              mappings,
+            ),
+          )
+        : undefined;
+    const needsLinked = linkedKey?.enabled !== false && linkedKey !== undefined;
+    if (needsLinked && !settled(linkedKey.queryKey)) return undefined;
+    return {
+      range,
+      bank: bankRows,
+      invoices: invoiceRows,
+      mappings,
+      trades: qc.getQueryData(keys.trades),
+      linked: needsLinked ? qc.getQueryData(linkedKey.queryKey) : [],
+    };
+  });
+  let previousActivity = $state.raw<typeof loadedActivity>(undefined);
+  $effect.pre(() => {
+    if (loadedActivity) previousActivity = loadedActivity;
+  });
+  const shownActivity = $derived(loadedActivity ?? previousActivity);
+  // 選定的月份不在畫面上這組資料的區間內（例如從月份選單跳到很久以前）時，沒有可沿用的內容。
+  const selectedMonthShown = $derived(
+    shownActivity !== undefined &&
+      selectedMonth >= shownActivity.range.from &&
+      selectedMonth <= shownActivity.range.to,
+  );
+  const bankData = $derived(
+    searching
+      ? {
+          accounts: searchResults.data?.pages[0]?.bank.accounts ?? [],
+          transactions: uniqueRows(
+            searchResults.data?.pages.flatMap(
+              (page) => page.bank.transactions,
+            ) ?? [],
+          ),
+        }
+      : shownActivity?.bank,
+  );
+  const invoiceData = $derived(
+    searching
+      ? uniqueRows(
+          searchResults.data?.pages.flatMap((page) => page.invoices) ?? [],
+        )
+      : shownActivity?.invoices,
+  );
   const tradeData = $derived(
     searching
       ? uniqueRows(
           searchResults.data?.pages.flatMap((page) => page.trades) ?? [],
         )
-      : trades.data,
+      : shownActivity?.trades,
   );
   let savedMonthly: {
     flow: ActivityFlowFilter;
@@ -483,7 +561,7 @@
   );
   // 補讀的區間外交易只供配對：活動屬於區間前的日期，不在此呈現也不計入。
   const linkedOnlyTransactions = $derived(
-    searching ? [] : (linkedTransactions.data ?? []).map(withAccountType),
+    searching ? [] : (shownActivity?.linked ?? []).map(withAccountType),
   );
   const linkedOnlyTransactionIds = $derived(
     new Set(linkedOnlyTransactions.map(({ id }) => id)),
@@ -496,7 +574,7 @@
     matchInvoicesToTransactions(
       matchingBankTransactions,
       invoiceData ?? [],
-      invoiceMappings.data ?? [],
+      shownActivity?.mappings ?? [],
       invoiceRules.data ?? [],
     ),
   );
@@ -527,15 +605,14 @@
     invoiceDetailQuery(() => api, detailInvoiceId),
   );
   const cashFlowMonths = $derived(monthKeysEndingAt(activityWindowEnd, 6));
+  // 分類快篩卡的 6 個月以畫面上這組資料的區間為準。
+  const shownMonths = $derived(
+    monthKeysEndingAt(shownActivity?.range.to ?? activityWindowEnd, 6),
+  );
   // 月份選單從最早有資料的月份列到本月；還沒查到或查詢失敗時維持最近 6 個月。
-  const months = $derived.by(() => {
-    const earliest = earliestMonth.data?.month;
-    const from =
-      typeof earliest === "string" && earliest < recentMonths[0]!
-        ? earliest
-        : recentMonths[0]!;
-    return monthKeysBetween(from, initialSelectedMonth).reverse();
-  });
+  const months = $derived(
+    monthKeysBetween(earliestActivityMonth, initialSelectedMonth).reverse(),
+  );
   const monthlyCalculatedItems = $derived(
     rawItems.filter(
       (item) =>
@@ -592,6 +669,8 @@
       );
       return {
         month,
+        // 視窗剛滾進來、資料還沒到齊的月份；畫成骨架，不顯示成 0。
+        loaded: shownMonths.includes(month),
         income: activityFlowTotalTwd(items, "income", rateValues),
         expense: activityFlowTotalTwd(items, "expense", rateValues),
       };
@@ -901,6 +980,19 @@
     selectedMonth = month;
     selectedCategory = null;
     excludedOnly = false;
+    // 月份選單或「回到本月」：月份已在視窗內就不動，否則對齊到第 4 格。
+    if (!cashFlowMonths.includes(month))
+      activityWindowEnd = clampWindowEnd(shiftMonthKey(month, 2));
+  }
+  /** 趨勢圖依點的位置滾動：左邊兩格往回 2、1 個月，中間兩格不動，右邊兩格往後 1、2 個月。 */
+  const CHART_SCROLL = [-2, -1, 0, 0, 1, 2];
+  function chooseChartMonth(month: string, index: number) {
+    selectedMonth = month;
+    selectedCategory = null;
+    excludedOnly = false;
+    activityWindowEnd = clampWindowEnd(
+      shiftMonthKey(activityWindowEnd, CHART_SCROLL[index] ?? 0),
+    );
   }
   function retryActivityData() {
     if (searching && searchResults.isError) void searchResults.refetch();
@@ -1101,7 +1193,7 @@
   </div>
 {/snippet}
 
-{#if !searching && (bank.isPending || invoices.isPending || invoiceMappings.isPending || invoiceRules.isPending || linkedTransactions.isLoading || trades.isPending)}
+{#if !searching && (invoiceRules.isPending || !selectedMonthShown)}
   <EmptyState title="載入活動中" body="正在整理銀行、投資與發票資料。" />
 {:else}
   <div class="grid min-w-0 max-w-full gap-6 overflow-x-clip pt-3 md:pt-2">
@@ -1310,35 +1402,45 @@
             </div>
           {:else}
             <div class="grid grid-cols-6 gap-3">
-              {#each cashFlow as point (point.month)}
+              {#each cashFlow as point, index (point.month)}
                 <button
                   aria-pressed={selectedMonth === point.month}
+                  aria-busy={!point.loaded}
+                  disabled={!point.loaded}
                   class={`grid min-w-0 justify-items-center px-1 pb-2 pt-3 text-center transition ${selectedMonth === point.month ? "bg-ink/4 shadow-[inset_0_-2px_0_var(--color-steel)]" : "hover:bg-ink/3"}`}
-                  onclick={() => chooseMonth(point.month)}
+                  onclick={() => chooseChartMonth(point.month, index)}
                 >
                   <div class="flex h-28 w-full items-end justify-center gap-2">
-                    <span
-                      class="w-1/3 rounded-t-sm bg-emerald-700"
-                      style={`height:${Math.max(8, (point.income / maxCashFlow) * 100)}%`}
-                    ></span><span
-                      class="w-1/3 rounded-t-sm bg-coral"
-                      style={`height:${point.expense < 0 ? 0 : Math.max(8, (point.expense / maxCashFlow) * 100)}%`}
-                    ></span>
+                    {#if point.loaded}<span
+                        class="w-1/3 rounded-t-sm bg-emerald-700"
+                        style={`height:${Math.max(8, (point.income / maxCashFlow) * 100)}%`}
+                      ></span><span
+                        class="w-1/3 rounded-t-sm bg-coral"
+                        style={`height:${point.expense < 0 ? 0 : Math.max(8, (point.expense / maxCashFlow) * 100)}%`}
+                      ></span>{:else}<span
+                        class="h-1/2 w-1/3 animate-pulse rounded-t-sm bg-ink/10"
+                      ></span><span
+                        class="h-1/3 w-1/3 animate-pulse rounded-t-sm bg-ink/10"
+                      ></span>{/if}
                   </div>
                   <span class="mt-2 w-full text-caption font-semibold"
                     >{Number(point.month.slice(5))} 月</span
-                  ><span
-                    class="mt-1 w-full truncate text-caption font-medium tabular-nums text-moss"
-                    >{flowAmountSign("income", point.income)}{formatCompactTwd(
-                      Math.abs(point.income),
-                    )}</span
-                  ><span
-                    class="w-full truncate text-caption font-medium tabular-nums text-coral"
-                    >{flowAmountSign(
-                      "expense",
-                      point.expense,
-                    )}{formatCompactTwd(Math.abs(point.expense))}</span
-                  >
+                  >{#if !point.loaded}<span
+                      class="mt-1 w-full text-caption font-medium text-subtle"
+                      >載入中</span
+                    >{:else}<span
+                      class="mt-1 w-full truncate text-caption font-medium tabular-nums text-moss"
+                      >{flowAmountSign(
+                        "income",
+                        point.income,
+                      )}{formatCompactTwd(Math.abs(point.income))}</span
+                    ><span
+                      class="w-full truncate text-caption font-medium tabular-nums text-coral"
+                      >{flowAmountSign(
+                        "expense",
+                        point.expense,
+                      )}{formatCompactTwd(Math.abs(point.expense))}</span
+                    >{/if}
                 </button>
               {/each}
             </div>
@@ -1722,7 +1824,7 @@
         slice={categorySheet.slice}
         {selectedMonth}
         monthLabel={selectedMonthLabel}
-        monthKeys={cashFlowMonths}
+        monthKeys={shownMonths}
         items={rawItems}
         rates={rateValues}
         {sourceLabel}

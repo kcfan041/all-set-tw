@@ -39,7 +39,9 @@ git remote -v
 `apps/worker/src/features/activity/{repository,route}.ts`、`apps/worker/src/features/mcp/api.ts`、
 `apps/worker/tests/features/activity/earliest-month.test.ts`、`docs/003-frontend-architecture.md`。
 其中 `ActivityPage.svelte` 上游改動頻繁，是最可能衝突的檔案；衝突時以上游為準，再把
-`activityRange`、`cashFlowMonths`、`months` 三處改回依 `activityWindowEnd` 與 `earliestMonth` 推導。
+`activityRange`、`cashFlowMonths`、`months` 改回依 `activityWindowEnd`（獨立的狀態）與 `earliestMonth` 推導，
+並補回 `loadedActivity`／`shownActivity`（整組資料一起切換）、`chooseChartMonth`（依位置滾動）與趨勢圖的載入中柱子；
+`bankData`、`invoiceData`、`tradeData`、配對與補讀交易都要讀 `shownActivity`，不直接讀各查詢的 `data`。
 這組修改與平台無關，適合提交給上游；提交前需要擁有者授權。
 
 沒有修改：根目錄 `package.json`、`package-lock.json`、`wrangler*.toml`、CI workflow、
