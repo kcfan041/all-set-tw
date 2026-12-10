@@ -112,6 +112,13 @@
 | 真實 D1 匯出檔的匯入（合成的傾印檔已在 Docker 內驗證）              | 沒有 Cloudflare 帳號                               | 以 `wrangler d1 export` 的輸出執行 `allset import-d1`                                        |
 | Web Push 實際送達                                                   | 需要瀏覽器訂閱與推播服務                           | 在瀏覽器訂閱後觸發一次同步通知                                                               |
 
+### 試作中：歷史回補（2026-12-10）
+
+上游固定只同步最近 3 個月。擁有者要求以國泰世華試作回補，決定與限制見
+[ADR 0005](adr/0005-one-shot-history-backfill.md)：`allset backfill request cathaybk` 之後的下一次手動同步，
+臺幣存款明細改查網銀的「近 1 年」。這是第一次修改連接器（三個檔案，共 +32 −3）。
+**未以真實帳戶驗證**：選項是否存在、實際查詢起日、回應是否完整，都要由帳戶持有人確認。
+
 ### 後續工作（未開始）
 
 見 [MIGRATION_PLAN.md](MIGRATION_PLAN.md)「待辦事項」：WebAuthn／OIDC、前端的平台化說明、

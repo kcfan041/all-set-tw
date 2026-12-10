@@ -246,11 +246,16 @@ export function assertCathayDepositQuery(
   const start = Date.parse(filter.startDate);
   const end = Date.parse(filter.endDate);
   // The bank's 30/90-day periods include both startDate and endDate.
+  const days = (end - start) / 86_400_000 + 1;
+  // 「近 1 年」的起日算法尚未以真實帳戶確認（可能含或不含首日、遇閏年多一天），
+  // 只接受 365 到 367 天；其他天數一律視為期間不符，不寫入資料。
+  const periodMatches =
+    periodDays > 90 ? days >= 365 && days <= 367 : days === periodDays;
   if (
     !matchesCathayAccount(filter.accountNumber, accountNumber) ||
     !Number.isFinite(start) ||
     !Number.isFinite(end) ||
-    (end - start) / 86_400_000 + 1 !== periodDays
+    !periodMatches
   ) {
     throw new Error("國泰世華存款交易查詢帳號或期間不符，未更新資料。");
   }

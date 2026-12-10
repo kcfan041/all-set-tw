@@ -34,6 +34,22 @@ export interface Env {
       request: Request,
     ): Promise<{ ok: true; email?: string } | { ok: false; message: string }>;
   };
+  /**
+   * 地端部署的一次性歷史回補請求。沒有這個 binding（Cloudflare 部署）或沒有待處理的請求時，
+   * connector 維持固定的同步回溯範圍。
+   */
+  ONPREM_BACKFILL?: {
+    pending(
+      connectorId: ConnectorId,
+    ): Promise<{ depositLookbackDays: number } | undefined>;
+    complete(
+      connectorId: ConnectorId,
+      summary: {
+        depositTransactions: number;
+        earliestPostedDate?: string;
+      },
+    ): Promise<void>;
+  };
 }
 
 export type Variables = {

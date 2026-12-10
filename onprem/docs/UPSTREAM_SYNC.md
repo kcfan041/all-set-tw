@@ -27,20 +27,20 @@ git remote -v
 
 地端的修改分三類，只有第一類會與上游的檔案重疊：
 
-| 類別           | 檔案                                                                                                                    | 與上游衝突的機會                                        |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| 修改上游檔案   | `apps/worker/src/middleware/access.ts`（+8 −2）、`apps/worker/src/platform/env.ts`（+6）、`.gitignore`（結尾附加 9 行） | 低：兩個小而穩定的檔案，加上只在結尾附加的 `.gitignore` |
-| 根目錄的新檔案 | `Dockerfile`、`compose*.yaml`、`.env.example`、`.dockerignore`、`.github/workflows/onprem.yml`                          | 只有上游新增同名檔案時                                  |
-| `onprem/`      | 全部地端程式碼、測試、文件                                                                                              | 無                                                      |
+| 類別           | 檔案                                                                                                                                                                                                             | 與上游衝突的機會                                         |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| 修改上游檔案   | `apps/worker/src/middleware/access.ts`（+8 −2）、`apps/worker/src/platform/env.ts`（+22）、`.gitignore`（結尾附加 9 行）、`apps/worker/src/sources/cathaybk/{connector,protocol,sync}.ts`（共 +32 −3，歷史回補） | 低到中：國泰連接器上游改動頻繁，衝突時見下方「衝突處理」 |
+| 根目錄的新檔案 | `Dockerfile`、`compose*.yaml`、`.env.example`、`.dockerignore`、`.github/workflows/onprem.yml`                                                                                                                   | 只有上游新增同名檔案時                                   |
+| `onprem/`      | 全部地端程式碼、測試、文件                                                                                                                                                                                       | 無                                                       |
 
 沒有修改：根目錄 `package.json`、`package-lock.json`、`wrangler*.toml`、CI workflow、
-`scripts/`、前端、任何連接器。
+`scripts/`、前端、國泰以外的連接器。
 
 隨時可以確認：
 
 ```bash
 git diff --stat main..on-premises -- . ':!onprem' ':!Dockerfile' ':!compose*.yaml' ':!.env.example' ':!.dockerignore' ':!.github/workflows/onprem.yml'
-# 應該只列出 access.ts、env.ts 與 .gitignore
+# 應該只列出 access.ts、env.ts、.gitignore 與 cathaybk 的 connector.ts、protocol.ts、sync.ts
 ```
 
 ## 更新流程
@@ -147,13 +147,14 @@ docker compose up -d --build
 
 ## 衝突處理
 
-| 衝突位置                                     | 處理方式                                                                                                                                           |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/worker/src/middleware/access.ts`       | 以上游版本為準，重新加上 `ONPREM_AUTH` 分支：有 `c.env.ONPREM_AUTH` 時呼叫它的 `verify()`，否則走上游原本的流程。加在 Demo／本機開發的略過判斷之後 |
-| `apps/worker/src/platform/env.ts`            | 以上游版本為準，在 `Env` 介面補回 `ONPREM_AUTH?` 欄位                                                                                              |
-| `.gitignore`、`.prettierignore`              | 地端沒有修改這兩個檔案；出現衝突代表有人改過，先查原因                                                                                             |
-| 根目錄新檔案（上游也新增了 `Dockerfile` 等） | 評估上游的版本。若上游開始提供自己的 Docker 支援，優先考慮改用上游的並把地端的差異縮小                                                             |
-| `package-lock.json`                          | 地端沒有修改根目錄的 lockfile；直接採用上游版本                                                                                                    |
+| 衝突位置                                     | 處理方式                                                                                                                                                                                                                                                                                                       |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/worker/src/middleware/access.ts`       | 以上游版本為準，重新加上 `ONPREM_AUTH` 分支：有 `c.env.ONPREM_AUTH` 時呼叫它的 `verify()`，否則走上游原本的流程。加在 Demo／本機開發的略過判斷之後                                                                                                                                                             |
+| `apps/worker/src/platform/env.ts`            | 以上游版本為準，在 `Env` 介面補回 `ONPREM_AUTH?` 與 `ONPREM_BACKFILL?` 欄位                                                                                                                                                                                                                                    |
+| `apps/worker/src/sources/cathaybk/*.ts`      | 以上游版本為準，再補回三處（[ADR 0005](adr/0005-one-shot-history-backfill.md)）：`sync()` 的 `depositLookbackDays` 參數傳到 `scrapeDeposits`；`assertCathayDepositQuery` 對超過 90 天的期間接受 365 到 367 天；`syncCathaybk` 在手動同步讀取並結案 `ONPREM_BACKFILL`。補不回去時可以整個放棄，只會失去回補功能 |
+| `.gitignore`、`.prettierignore`              | 地端沒有修改這兩個檔案；出現衝突代表有人改過，先查原因                                                                                                                                                                                                                                                         |
+| 根目錄新檔案（上游也新增了 `Dockerfile` 等） | 評估上游的版本。若上游開始提供自己的 Docker 支援，優先考慮改用上游的並把地端的差異縮小                                                                                                                                                                                                                         |
+| `package-lock.json`                          | 地端沒有修改根目錄的 lockfile；直接採用上游版本                                                                                                                                                                                                                                                                |
 
 解決衝突後，一定要跑 `host.test.ts`（驗證身分驗證仍然生效）：
 

@@ -88,6 +88,11 @@ export async function syncCathaybk(
   console.log(
     `[sync] ${connectorId}/${scope}: starting trigger=${trigger} (cursor=${settings.sync_cursor ? "set" : "none"})`,
   );
+  // 地端的歷史回補只在手動同步時套用，排程同步維持固定回溯範圍。
+  const backfill =
+    trigger === "manual"
+      ? await env.ONPREM_BACKFILL?.pending(connectorId)
+      : undefined;
   let result: Awaited<
     ReturnType<ReturnType<typeof createCathaybkConnector>["sync"]>
   >;
@@ -95,6 +100,7 @@ export async function syncCathaybk(
     result = await createCathaybkConnector(env.BROWSER).sync(
       config,
       settings.sync_cursor ?? undefined,
+      backfill ? { depositLookbackDays: backfill.depositLookbackDays } : {},
     );
   } catch (error) {
     const cleaned = { ...stored };
@@ -264,6 +270,21 @@ export async function syncCathaybk(
   }
 
   logCathayLoanStage("persistence", "success", loanPersistenceCounts);
+
+  if (backfill) {
+    // 資料已寫入才結案；同步失敗或等待驗證碼時請求保留給下一次手動同步。
+    const depositDates = bankTransactions
+      .filter((transaction) =>
+        /^bank:cathaybk:\d+$/.test(transaction.accountId),
+      )
+      .map((transaction) => transaction.postedDate)
+      .filter((date): date is string => typeof date === "string")
+      .sort();
+    await env.ONPREM_BACKFILL?.complete(connectorId, {
+      depositTransactions: depositDates.length,
+      earliestPostedDate: depositDates[0],
+    });
+  }
 
   if (bankBalanceSnapshots.length > 0) {
     logCathayLoanStage("history_rebuild", "started", {

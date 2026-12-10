@@ -29,6 +29,11 @@ import {
   pendingMigrations,
 } from "./d1/migrations";
 import { Redactor } from "./logging/redact";
+import {
+  BACKFILL_CONNECTORS,
+  BackfillStore,
+  isBackfillConnector,
+} from "./platform/backfill";
 import { enforceUtcProcessTimezone } from "./platform/timezone";
 import {
   getPlatformMeta,
@@ -58,6 +63,10 @@ const USAGE = `ALL SET 地端管理工具
   backup list
   backup verify <備份名稱>
   restore <備份名稱>              還原備份（必須先停止服務）
+
+  backfill request <來源>         下一次手動同步改抓較長的歷史期間（目前只有 cathaybk）
+  backfill status
+  backfill cancel <來源>
 
   migrate                         套用尚未執行的資料庫 migration
   migrate status
@@ -372,6 +381,39 @@ async function run(args: string[]) {
         if (!auth.revokeApiToken(id)) fail(`找不到可撤銷的權杖：${id}`);
         process.stdout.write("權杖已撤銷。\n");
       } else fail("用法：allset token create|list|revoke");
+    } finally {
+      platform.close();
+    }
+    return;
+  }
+
+  if (command === "backfill") {
+    const [action, connectorId] = rest;
+    const platform = openPlatform(config);
+    try {
+      const store = new BackfillStore(platform);
+      if (action === "status") {
+        process.stdout.write(`${JSON.stringify(store.status(), null, 2)}\n`);
+      } else if (action === "request" || action === "cancel") {
+        if (!connectorId || !isBackfillConnector(connectorId))
+          fail(
+            `目前支援回補的來源：${Object.keys(BACKFILL_CONNECTORS).join("、")}`,
+          );
+        if (action === "cancel") {
+          process.stdout.write(
+            store.cancel(connectorId)
+              ? "已取消回補請求。\n"
+              : "沒有待處理的回補請求。\n",
+          );
+        } else {
+          store.request(connectorId);
+          process.stdout.write(
+            `已登記：${BACKFILL_CONNECTORS[connectorId].label}。\n` +
+              "請到網頁對這個來源按一次手動同步；資料寫入後請求會自動結案，排程同步不受影響。\n" +
+              "同步完成後以 allset backfill status 確認筆數與最早日期。\n",
+          );
+        }
+      } else fail("用法：allset backfill request|status|cancel");
     } finally {
       platform.close();
     }

@@ -187,6 +187,8 @@ export function createCathaybkConnector(browser?: Fetcher) {
     async sync(
       config: CathaybkConfig,
       _cursor?: string,
+      /** 地端一次性歷史回補：臺幣存款明細改查這個天數（對應網銀期間選單）。 */
+      options: { depositLookbackDays?: number } = {},
     ): Promise<SyncResult<never> & { loanOverviewComplete: boolean }> {
       if (!config.userId || !config.account || !config.password) {
         throw new Error(
@@ -206,7 +208,7 @@ export function createCathaybkConnector(browser?: Fetcher) {
         loanOverviewComplete,
         freshCookies,
         sessionExpiresAt,
-      } = await scrapeWithBrowser(browser, config);
+      } = await scrapeWithBrowser(browser, config, options.depositLookbackDays);
 
       return {
         records: [],
@@ -228,6 +230,7 @@ export function createCathaybkConnector(browser?: Fetcher) {
 async function scrapeWithBrowser(
   browserBinding: Fetcher,
   config: CathaybkConfig,
+  depositLookbackDays?: number,
 ) {
   const reconnecting = Boolean(config.browserSessionId);
   if (
@@ -238,7 +241,7 @@ async function scrapeWithBrowser(
     throw new CathayOtpSessionExpiredError();
   }
 
-  const syncWindowDays = BANK_SYNC_MONTHS * 30;
+  const syncWindowDays = depositLookbackDays ?? BANK_SYNC_MONTHS * 30;
   let b: Browser | undefined;
   let page: Page | undefined;
   let preserveSession = false;

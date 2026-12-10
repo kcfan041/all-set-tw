@@ -410,6 +410,24 @@ docker compose up -d                      # 啟動
 docker compose exec allset allset admin passwd admin
 ```
 
+## 回補更早的交易（試作，只有國泰世華）
+
+同步固定只抓最近 3 個月。國泰世華的臺幣存款明細可以回補到網銀提供的「近 1 年」：
+
+```bash
+docker compose exec allset allset backup before-backfill
+docker compose exec allset allset backfill request cathaybk
+# 到網頁對國泰世華按一次手動同步（需要驗證碼時照平常的流程輸入）
+docker compose exec allset allset backfill status
+```
+
+- 請求只生效一次，資料寫入後自動結案；排程同步不受影響。`allset backfill cancel cathaybk` 可以取消。
+- 已經同步過的交易不會重複。
+- 信用卡帳單、外幣與貸款不在範圍內。
+- **這個功能沒有用真實帳戶測試過。** 請以 `backfill status` 顯示的筆數與最早日期對照網銀畫面；
+  同步以「找不到指定帳號或期間」或「期間不符」失敗時不會寫入任何資料，請回報訊息。
+  細節見 [ADR 0005](adr/0005-one-shot-history-backfill.md)。
+
 ## 備份與還原
 
 ### 備份了什麼

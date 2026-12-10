@@ -30,6 +30,7 @@ import { applyMigrations, pendingMigrations } from "./d1/migrations";
 import { createHostHandler } from "./http/host";
 import type { Redactor } from "./logging/redact";
 import { createAssetsBinding } from "./platform/assets";
+import { BackfillStore } from "./platform/backfill";
 import { LocalDurableObjectNamespace } from "./platform/durable-objects";
 import {
   getPlatformMeta,
@@ -283,6 +284,7 @@ export async function createRuntime(
     VAPID_SUBJECT: config.vapidSubject,
     DEMO_MODE: config.demoMode ? "true" : undefined,
     ONPREM_AUTH: authority.verifier(),
+    ONPREM_BACKFILL: new BackfillStore(platformSqlite, log).binding(),
   } as unknown as Env;
 
   const megabankEgress = new LocalDurableObjectNamespace(
